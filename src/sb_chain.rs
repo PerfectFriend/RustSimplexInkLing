@@ -10,7 +10,7 @@
 use aead::{Aead, KeyInit};
 use hkdf::Hkdf;
 use sha2::Sha512;
-use xsalsa20poly1305::{Key, Nonce, XSalsa20Poly1305};
+use crypto_secretbox::{Key, Nonce, XSalsa20Poly1305};
 use std::io::{Read, Write};
 
 pub const BLOCK_SIZE: usize = 16384;

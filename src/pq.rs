@@ -13,8 +13,7 @@
 //!     as the XSalsa20-Poly1305 key (no HSalsa20 beforenm — LC.sbInit_ uses the key as-is),
 //!     NaCl output order: 16-byte MAC || ciphertext.
 
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::Rng;
 use sha3::{Digest, Sha3_256};
 use sntrup761::{Ciphertext, DecapsulationKey, EncapsulationKey, SharedSecret};
 
@@ -34,11 +33,11 @@ pub struct KemKeypair {
 
 fn rng_seed() -> [u8; 32] {
     let mut s = [0u8; 32];
-    OsRng.fill_bytes(&mut s);
+    rand::rng().fill_bytes(&mut s);
     s
 }
 
-/// SNTRUP761 keypair (deterministic API fed by OsRng seed).
+/// SNTRUP761 keypair (deterministic API fed by SysRng seed).
 pub fn kem_keypair() -> KemKeypair {
     let (ek, dk) = sntrup761::generate_key_from_seed(rng_seed());
     KemKeypair { ek, dk }

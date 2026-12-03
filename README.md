@@ -2,7 +2,7 @@
   <img src="https://img.shields.io/badge/SMP-v23-2f6feb?style=flat-square" alt="SMP v23" />
   <img src="https://img.shields.io/badge/rust-1.87%2B-b7410e?style=flat-square" alt="Rust 1.87+" />
   <img src="https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square" alt="MIT" />
-  <img src="https://img.shields.io/badge/tests-209%20passed-2ea44f?style=flat-square" alt="162 tests" />
+  <img src="https://img.shields.io/badge/tests-209%20passed-2ea44f?style=flat-square" alt="209 tests" />
   <img src="https://img.shields.io/badge/clippy-0%20warnings-2ea44f?style=flat-square" alt="clippy clean" />
 </p>
 
@@ -23,7 +23,7 @@
   <a href="https://crates.io/crates/smp-rs"><img src="https://img.shields.io/crates/v/smp-rs.svg?style=flat" alt="crates.io" /></a>
   <a href="https://docs.rs/smp-rs"><img src="https://img.shields.io/docsrs/smp-rs.svg?style=flat" alt="docs.rs" /></a>
   <a href="https://github.com/PerfectFriend/RustSimplex/releases"><img src="https://img.shields.io/github/release/PerfectFriend/RustSimplex.svg?style=flat" alt="release" /></a>
-  <img src="https://img.shields.io/badge/published-crates.io-0.99.1-c4742e?style=flat-square" alt="published" />
+  <img src="https://img.shields.io/badge/published-crates.io-0.99.4-c4742e?style=flat-square" alt="published" />
 </p>
 
 ---
@@ -68,7 +68,7 @@ agent-протокол и E2E-речеты (PQDR + X448).
 cargo add smp-rs
 
 # бинарники (роутер, клиент, XFTP/ NTF-проберы)
-cargo install smp-rs --version 0.99.1
+cargo install smp-rs --version 0.99.4
 
 # локальный роутер
 smp-server --bind 127.0.0.1:5223 --store /tmp/smp-store
@@ -81,7 +81,7 @@ smp-client --tls smp11.simplex.im "$(base64 -w0 < keyhash.bin)" smp11.simplex.im
 ```toml
 # Cargo.toml
 [dependencies]
-smp-rs = "0.99.1"
+smp-rs = "0.99.4"
 ```
 
 ### Проверка
@@ -175,7 +175,7 @@ specifications in `spec/`. When spec and code disagree, **the code wins** (the H
 cargo add smp-rs
 
 # binaries (relay, client, XFTP/NTF probes)
-cargo install smp-rs --version 0.99.1
+cargo install smp-rs --version 0.99.4
 
 # local relay
 smp-server --bind 127.0.0.1:5223 --store /tmp/smp-store
@@ -188,7 +188,7 @@ smp-client --tls smp11.simplex.im "$(base64 -w0 < keyhash.bin)" smp11.simplex.im
 ```toml
 # Cargo.toml
 [dependencies]
-smp-rs = "0.99.1"
+smp-rs = "0.99.4"
 ```
 
 ### Verification
@@ -283,7 +283,7 @@ especificaciones de `spec/`. Cuando la especificación y el código discrepan, *
 cargo add smp-rs
 
 # binarios (relé, cliente, sondas XFTP/NTF)
-cargo install smp-rs --version 0.99.1
+cargo install smp-rs --version 0.99.4
 
 # relé local
 smp-server --bind 127.0.0.1:5223 --store /tmp/smp-store
@@ -296,13 +296,13 @@ smp-client --tls smp11.simplex.im "$(base64 -w0 < keyhash.bin)" smp11.simplex.im
 ```toml
 # Cargo.toml
 [dependencies]
-smp-rs = "0.99.1"
+smp-rs = "0.99.4"
 ```
 
 ### Verificación
 
 ```bash
-cargo test                    # 162 pruebas, 0 fallos
+cargo test                    # 209 pruebas, 0 fallos
 cargo clippy --all-targets    # 0 avisos
 cargo audit                   # 0 avisos no permitidos (4 conocidos, en la lista blanca)
 cargo publish --dry-run       # OK
@@ -310,7 +310,7 @@ cargo publish --dry-run       # OK
 
 | Comprobación | Resultado |
 |---|---|
-| Pruebas unitarias + de integración | **162 correctas / 0 fallidas** |
+| Pruebas unitarias + de integración | **209 correctas / 0 fallidas** |
 | clippy (`--all-targets`, ambas configuraciones de features) | **0 avisos** |
 | `cargo audit` | 0 avisos nuevos; 4 conocidos (RUSTSEC-2023-0037, -2024-0436, -2025-0141, -2026-0374) en lista blanca |
 | KAT de PQDR | contrastado con los vectores SUPERCOP `supercop-20201130` |

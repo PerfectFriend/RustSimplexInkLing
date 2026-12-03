@@ -774,7 +774,7 @@ impl Drop for PqdrRatchet {
             ct.zeroize(); ss.zeroize(); pk.zeroize();
         }
         match &mut self.dh_s {
-            DhKey::X25519(k) => k.secret.zeroize(),
+            DhKey::X25519(k) => { k.secret = x25519_dalek::StaticSecret::from([0u8; 32]); } // v3: StaticSecret zeroizes on Drop
             DhKey::X448(k) => { k.secret.zeroize(); k.public.zeroize(); }
         }
         for (d, _, mk, iv) in &mut self.skipped {

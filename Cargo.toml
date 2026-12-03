@@ -1,6 +1,6 @@
 [package]
 name = "smp-rs"
-version = "0.99.3"
+version = "0.99.4"
 edition = "2021"
 license = "MIT"
 description = "Rust implementation of the SimpleX Messaging Protocol stack (SMP relay, XFTP files, NTF notifications, agent protocol, PQDR E2E ratchet) — server engine + client"
@@ -11,7 +11,7 @@ keywords = ["simplex", "smp", "messaging", "protocol", "e2ee"]
 # crates.io only accepts slugs from its own category list (max 5); "protocols" is not one of them.
 categories = ["network-programming", "cryptography", "encoding", "authentication", "command-line-utilities"]
 rust-version = "1.87"
-exclude = ["simplexmq/", "spec/", "docs/", "scripts/", ".github/"]
+exclude = ["simplexmq/", "spec/", "docs/", "scripts/", ".github/", "tests/", "ffi-smoke/", "kotlin/"]
 
 [lib]
 name = "smp_rs"
@@ -68,18 +68,18 @@ uniffi = { version = "0.28", features = ["cli"], optional = true }
 # The "build" feature (UDL scaffolding) is intentionally NOT enabled: the facade
 # uses proc-macro exports (#[uniffi::export]), so no build.rs and no askama
 # template engine are needed — which also keeps the build offline-friendly.
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 # X448 (Curve448, RFC 7748) for the official agent E2E ratchet keys — pure-Rust, vendored.
 # RustCrypto x448 (RFC 7748). Pinned exactly: the crate is still a pre-release.
 # Replaces cx448 0.1.1, which pulled crypto-bigint 0.5.5 (RUSTSEC-2026-0387:
 # secret-dependent branches in constant-time arithmetic).
 x448 = { version = "=0.14.0-pre.12", features = ["static_secrets"] }
-ed25519-dalek = { version = "2", features = ["rand_core"] }
-xsalsa20poly1305 = "0.9"
+ed25519-dalek = { version = "3", features = ["rand_core"] }
+crypto_secretbox = "0.1"
 aead = "0.5"
 sha2 = "0.10"
 hkdf = "0.12"
-rand = "0.8"
+rand = "0.10"
 hex = "0.4"
 # Advisory store locking (flock/LockFileEx) for multi-process store access.
 fs2 = "0.4"

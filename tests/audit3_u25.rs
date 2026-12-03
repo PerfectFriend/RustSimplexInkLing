@@ -139,7 +139,7 @@ fn no_panic<T>(f: impl Fn(&[u8]) -> T, seeds: &[Vec<u8>], iters: usize, tag: &st
 #[test]
 fn fuzz_parsers_never_panic() {
     let sess = [3u8; 32];
-    let eph = x25519_dalek::StaticSecret::random_from_rng(rand::rngs::OsRng);
+    let eph = x25519_dalek::StaticSecret::random_from_rng(&mut rand::rng());
     let dispatch = |_t: &smp_rs::protocol::Transmission| -> Vec<smp_rs::protocol::Transmission> { vec![] };
     let rfwd = |b: &[u8]| {
         let _ = handle_rfwd(b, b"corr", &sess, &eph, b"destsid00000000000000000000", &dispatch);

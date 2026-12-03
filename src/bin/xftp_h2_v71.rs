@@ -172,8 +172,8 @@ async fn file_cycle(
     label: &str,
 ) -> (bool, String) {
     use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
-    let snd = SigningKey::generate(&mut rand::rngs::OsRng);
-    let rcv = SigningKey::generate(&mut rand::rngs::OsRng);
+    let snd = SigningKey::generate(&mut rand::rngs::SysRng);
+    let rcv = SigningKey::generate(&mut rand::rngs::SysRng);
     let spki = |vk: &VerifyingKey| -> Vec<u8> {
         let mut v = vec![0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
         v.extend_from_slice(&vk.to_bytes());
@@ -231,7 +231,7 @@ async fn file_cycle(
     println!("[{label}] FPUT -> {}", show_resp(&pr));
 
     // ---- FGET as recipient: entity=rcvId, cmd "FGET " + rDhKey(X25519 SPKI) ----
-    let r_dh_secret = x25519_dalek::StaticSecret::random_from_rng(rand::rngs::OsRng);
+    let r_dh_secret = x25519_dalek::StaticSecret::random_from_rng(&mut rand::rng());
     let r_dh_pub = x25519_dalek::PublicKey::from(&r_dh_secret);
     let rdh_spki = smp_rs::crypto::spki_x25519(r_dh_pub.as_bytes());
     let mut gcmd = b"FGET ".to_vec();

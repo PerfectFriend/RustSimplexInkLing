@@ -149,8 +149,8 @@ async fn main() {
     // 4. FNEW: create a file packet. Signed with sender Ed25519 key.
     use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
     use sha2::Digest;
-    let snd = SigningKey::generate(&mut rand::rngs::OsRng);
-    let rcv = SigningKey::generate(&mut rand::rngs::OsRng);
+    let snd = SigningKey::generate(&mut rand::rngs::SysRng);
+    let rcv = SigningKey::generate(&mut rand::rngs::SysRng);
     let spki = |vk: &VerifyingKey| -> Vec<u8> {
         // SPKI DER for Ed25519: 302a300506032b6570032100 || 32B key
         let mut v = vec![0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
@@ -263,7 +263,7 @@ async fn main() {
 
     // 6. FGET as recipient: entity = rcvId, cmd "FGET " + rDhKey(X25519 SPKI), signed with rcv Ed25519 key
     let (r_dh_secret, r_dh_pub) = {
-        let sk = x25519_dalek::StaticSecret::random_from_rng(rand::rngs::OsRng);
+        let sk = x25519_dalek::StaticSecret::random_from_rng(&mut rand::rng());
         let pk = x25519_dalek::PublicKey::from(&sk);
         (sk, pk)
     };

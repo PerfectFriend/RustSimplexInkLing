@@ -15,8 +15,7 @@
 //!   - X.509 SPKI: `30 42 30 05 06 03 2b 65 6f 03 39 00 <56 bytes>`
 //!     (id-X448 = 1.3.101.111 → OID `2b 65 6f`)
 
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::Rng;
 
 pub const X448_LEN: usize = 56;
 /// id-X448 = 1.3.101.111
@@ -46,13 +45,13 @@ pub struct X448Keypair {
     pub public: [u8; 56],
 }
 
-/// Generate a fresh X448 keypair (OsRng).
+/// Generate a fresh X448 keypair (SysRng).
 ///
 /// The scalar is clamped here *and* by `x448::StaticSecret::from`, so the stored
 /// secret is exactly the scalar the peer will use in its DH computation.
 pub fn keypair() -> X448Keypair {
     let mut bytes = [0u8; 56];
-    OsRng.fill_bytes(&mut bytes);
+    rand::rng().fill_bytes(&mut bytes);
     let secret = clamp_scalar(&bytes);
     // clamped fresh scalar is always a valid X448 secret; unwrap_or keeps this infallible path panic-free
     let public = public_from_secret(&secret).unwrap_or([0u8; 56]);

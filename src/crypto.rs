@@ -10,11 +10,10 @@
 
 use aead::{Aead, KeyInit};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand::rngs::OsRng;
 use sha2::{Digest, Sha256, Sha512};
 pub use x25519_dalek::PublicKey as XPublic;
 use x25519_dalek::StaticSecret;
-use xsalsa20poly1305::{Nonce, XSalsa20Poly1305};
+use crypto_secretbox::{Nonce, XSalsa20Poly1305};
 
 use crate::encoding::{w_short, EncodeError, Reader};
 
@@ -79,7 +78,7 @@ pub struct X25519Keypair {
     pub public: XPublic,
 }
 pub fn x25519_keypair() -> X25519Keypair {
-    let secret = StaticSecret::random_from_rng(OsRng);
+    let secret = StaticSecret::random_from_rng(&mut rand::rng());
     let public = XPublic::from(&secret);
     X25519Keypair { secret, public }
 }
@@ -105,7 +104,7 @@ pub struct Ed25519Keypair {
     pub verifying: VerifyingKey,
 }
 pub fn ed25519_keypair() -> Ed25519Keypair {
-    let signing = SigningKey::generate(&mut OsRng);
+    let signing = SigningKey::generate(&mut rand::rng());
     let verifying = signing.verifying_key();
     Ed25519Keypair { signing, verifying }
 }
@@ -168,7 +167,7 @@ fn hsalsa20(key: &[u8; 32], nonce: &[u8; 16]) -> [u8; 32] {
     }
     r
 }
-/// NaCl format output: 16-byte MAC || ciphertext (the xsalsa20poly1305 0.9 crate uses NaCl order natively).
+/// NaCl format output: 16-byte MAC || ciphertext (the crypto_secretbox crate uses NaCl order natively).
 ///
 /// FAIL-CLOSED (audited 2026-11-23): an AEAD failure returns `Err` instead of a
 /// zero-filled "ciphertext". The old `unwrap_or_else(|_| vec![0u8; 16])` silently
@@ -261,8 +260,8 @@ pub fn base64url_nopad(b: &[u8]) -> String {
 }
 
 pub fn random_bytes(n: usize) -> Vec<u8> {
-    use rand::RngCore;
+    use rand::Rng;
     let mut v = vec![0u8; n];
-    OsRng.fill_bytes(&mut v);
+    rand::rng().fill_bytes(&mut v);
     v
 }
