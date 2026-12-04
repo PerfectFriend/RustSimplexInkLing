@@ -103,8 +103,8 @@ pub fn decrypt_block(ck: &[u8; 32], block: &[u8]) -> Result<([u8; 32], Vec<u8>),
     if std::env::var("SMP_DUMP").is_ok() {
         std::fs::write("/tmp/smp_block.bin", block).ok();
         std::fs::write("/tmp/smp_ck.bin", ck).ok();
-        std::fs::write("/tmp/smp_key.bin", &key).ok();
-        std::fs::write("/tmp/smp_nonce.bin", &nonce).ok();
+        std::fs::write("/tmp/smp_key.bin", key).ok();
+        std::fs::write("/tmp/smp_nonce.bin", nonce).ok();
     }
     let pt = simplex_secretbox_open(&key, &nonce, block).ok_or("bad tag")?;
     Ok((ck2, unpad_block(&pt)?))
@@ -217,7 +217,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
-#[cfg(not(test))]
-fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
