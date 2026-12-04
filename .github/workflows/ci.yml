@@ -58,9 +58,9 @@ jobs:
       - name: Export OpenSSL dir (macOS)
         if: runner.os == 'macOS'
         run: echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> $GITHUB_ENV
-      - name: Install OpenSSL (Windows)
+      - name: Install OpenSSL and NASM (Windows)
         if: runner.os == 'Windows'
-        run: choco install openssl --yes --no-progress
+        run: choco install openssl nasm --yes --no-progress
       - name: Tests
         run: cargo test --locked
 
