@@ -1,8 +1,11 @@
 #![allow(dead_code)]
 //! smp-server: the Rust SMP router engine.
 //!   smp-server [--bind 127.0.0.1:5223] [--tls <host>] [--store <path>]
-//!              [--store-key-file <path>] [--insecure-plain-store]
+//!              [--store-key-file <path>] [--insecure-plain-store] [--metrics <addr>]
 //!   smp-server init [--bind 127.0.0.1:5223] [--tls <host>] [--store <path>]
+//!              [--store-key-file <path>] [--insecure-plain-store]
+//!   smp-server backup  --store <path> --out <file> [--unsafe-without-lock]
+//!   smp-server restore --store <path> --from <file> [--force]
 //!              [--store-key-file <path>] [--insecure-plain-store]
 //!
 //! `init` creates (or opens) the store with a router identity and prints the stable
@@ -10,6 +13,11 @@
 //! Without --tls the engine runs plain TCP. A configured store must be encrypted
 //! (SMP_STORE_KEY / SMP_STORE_KEY_FILE / --store-key-file) unless --insecure-plain-store
 //! is given explicitly (P1-5).
+//! `--metrics 127.0.0.1:9090` serves read-only GET /healthz and GET /metrics
+//! (Prometheus text) on that address — bind loopback or a private interface.
+//! `backup` copies the store under its file lock (0600); `restore` validates the
+//! backup (decrypt + parse) BEFORE touching the target and refuses to overwrite
+//! without --force.
 
 use std::path::PathBuf;
 use std::process::exit;
@@ -36,10 +44,107 @@ fn store_opts(args: &[String]) -> Result<StoreOpts, String> {
     Ok(opts)
 }
 
+/// Resolve the store key exactly the way `store_opts` does, but returning raw bytes
+/// for direct calls into `store::*`. `None` = plain store (explicit opt-in).
+fn key_bytes_from_flags(args: &[String]) -> Result<Option<[u8; 32]>, String> {
+    if args.iter().any(|a| a == "--insecure-plain-store") {
+        return Ok(None);
+    }
+    if let Some(kf) = arg(args, "--store-key-file") {
+        let s = std::fs::read_to_string(&kf).map_err(|e| format!("cannot read --store-key-file {kf}: {e}"))?;
+        return Ok(Some(*smp_rs::store::StoreKey::from_hex(&s)?.as_bytes()));
+    }
+    match smp_rs::store::store_key_from_env()? {
+        Some(k) => Ok(Some(*k.as_bytes())),
+        None => Err("no store key: set SMP_STORE_KEY(_FILE), pass --store-key-file, or --insecure-plain-store".into()),
+    }
+}
+
+fn spawn_metrics(e: &smp_rs::server::Engine, args: &[String]) {
+    if let Some(maddr) = arg(args, "--metrics") {
+        match e.spawn_ops_listener(&maddr) {
+            Ok(local) => eprintln!("[smp-server] ops endpoint on http://{local} (/healthz, /metrics)"),
+            Err(err) => {
+                eprintln!("[smp-server] metrics bind failed: {err}");
+                exit(1);
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let bind = arg(&args, "--bind").unwrap_or_else(|| "127.0.0.1:5223".into());
     let store = arg(&args, "--store").map(PathBuf::from);
+
+    // --- operational subcommands (no engine) ---
+    match args.first().map(String::as_str) {
+        Some("backup") => {
+            let store = store.unwrap_or_else(smp_rs::store::default_store_path);
+            let out = match arg(&args, "--out") {
+                Some(o) => PathBuf::from(o),
+                None => {
+                    eprintln!("usage: smp-server backup --store <path> --out <file> [--unsafe-without-lock]");
+                    exit(2);
+                }
+            };
+            match smp_rs::store::backup_store(
+                &store,
+                &out,
+                args.iter().any(|a| a == "--unsafe-without-lock"),
+            ) {
+                Ok(n) => {
+                    use sha2::{Digest, Sha256};
+                    let bytes = std::fs::read(&out).unwrap_or_default();
+                    println!(
+                        "backed up {} -> {} ({} bytes, sha256 {})",
+                        store.display(),
+                        out.display(),
+                        n,
+                        hex::encode(Sha256::digest(&bytes))
+                    );
+                    exit(0);
+                }
+                Err(e) => {
+                    eprintln!("[smp-server] backup failed: {e}");
+                    exit(1);
+                }
+            }
+        }
+        Some("restore") => {
+            let store = store.unwrap_or_else(smp_rs::store::default_store_path);
+            let from = match arg(&args, "--from") {
+                Some(f) => PathBuf::from(f),
+                None => {
+                    eprintln!("usage: smp-server restore --store <path> --from <file> [--force] [--store-key-file <path>] [--insecure-plain-store]");
+                    exit(2);
+                }
+            };
+            let key = if args.iter().any(|a| a == "--insecure-plain-store") {
+                None
+            } else {
+                match key_bytes_from_flags(&args) {
+                    Ok(k) => k,
+                    Err(e) => {
+                        eprintln!("[smp-server] {e}");
+                        exit(2);
+                    }
+                }
+            };
+            match smp_rs::store::restore_store(&from, &store, key, args.iter().any(|a| a == "--force")) {
+                Ok(()) => {
+                    println!("restored {} -> {}", from.display(), store.display());
+                    exit(0);
+                }
+                Err(e) => {
+                    eprintln!("[smp-server] restore failed: {e}");
+                    exit(1);
+                }
+            }
+        }
+        _ => {}
+    }
+
     let opts = match store_opts(&args) {
         Ok(o) => o,
         Err(e) => {
@@ -83,6 +188,7 @@ fn main() {
         Some(host) => match Engine::bind_tls_store_opts(&bind, &host, store, opts) {
             Ok(e) => {
                 eprintln!("[smp-server] TLS 1.3 listening on {bind} (SMP v{SMP_VERSION}, ALPN smp/1)");
+                spawn_metrics(&e, &args);
                 eprintln!("[smp-server] router address: {}", e.address().unwrap_or_default());
                 if let Err(err) = e.serve() {
                     eprintln!("server error: {err}");
@@ -97,6 +203,7 @@ fn main() {
         None => match Engine::bind_plain_store_opts(&bind, store, opts) {
             Ok(e) => {
                 eprintln!("[smp-server] plain TCP listening on {bind} (SMP v{SMP_VERSION})");
+                spawn_metrics(&e, &args);
                 if let Err(err) = e.serve() {
                     eprintln!("server error: {err}");
                     exit(1);

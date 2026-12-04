@@ -6,7 +6,7 @@
 //! pump drains and writes — so a single writer per connection, no TLS split needed.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -1133,9 +1133,33 @@ pub enum Mode {
     Tls(Arc<rustls::ServerConfig>),
 }
 
+/// Operational counters for the ops endpoint. Cheap atomics; no locks.
+pub struct Metrics {
+    pub started: std::time::Instant,
+    pub conns_accepted: std::sync::atomic::AtomicU64,
+    pub conns_rejected: std::sync::atomic::AtomicU64,
+}
+
+impl Metrics {
+    fn new() -> Self {
+        Metrics {
+            started: std::time::Instant::now(),
+            conns_accepted: std::sync::atomic::AtomicU64::new(0),
+            conns_rejected: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The server engine: a bound listener + shared state + transport mode.
 pub struct Engine {
     pub listener: TcpListener,
+    pub metrics: Arc<Metrics>,
     pub state: Arc<Mutex<ServerState>>,
     pub mode: Mode,
     pub identity: Option<RouterIdentity>,
@@ -1202,6 +1226,7 @@ impl Engine {
             max_conns: MAX_CONNS,
             per_ip: Arc::new(Mutex::new(std::collections::HashMap::new())),
             max_conns_per_ip: MAX_CONNS_PER_IP,
+            metrics: Arc::new(Metrics::new()),
         })
     }
 
@@ -1279,6 +1304,7 @@ impl Engine {
             max_conns: MAX_CONNS,
             per_ip: Arc::new(Mutex::new(std::collections::HashMap::new())),
             max_conns_per_ip: MAX_CONNS_PER_IP,
+            metrics: Arc::new(Metrics::new()),
         })
     }
 
@@ -1295,6 +1321,71 @@ impl Engine {
 
     pub fn key_hash(&self) -> Option<[u8; 32]> {
         self.identity.as_ref().map(|i| i.key_hash)
+    }
+
+    /// Spawn a minimal ops HTTP listener: `GET /healthz` (200 "ok") and
+    /// `GET /metrics` (Prometheus text exposition). Read-only, no auth — bind to
+    /// loopback or a private interface. Failures of individual scrape connections
+    /// are ignored; the listener runs for the process lifetime.
+    pub fn spawn_ops_listener(&self, addr: &str) -> std::io::Result<SocketAddr> {
+        let listener = TcpListener::bind(addr)?;
+        let local = listener.local_addr()?;
+        let conns = self.conns.clone();
+        let metrics = self.metrics.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let mut n = 0usize;
+                while n < buf.len() {
+                    match s.read(&mut buf[n..]) {
+                        Ok(0) => break,
+                        Ok(k) => {
+                            n += k;
+                            if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.split_whitespace().nth(1).unwrap_or("/");
+                let active = conns.load(Ordering::Relaxed);
+                let accepted = metrics.conns_accepted.load(Ordering::Relaxed);
+                let rejected = metrics.conns_rejected.load(Ordering::Relaxed);
+                let up = metrics.started.elapsed().as_secs();
+                let (code, body) = match path {
+                    "/healthz" => (200, "ok\n".to_string()),
+                    "/metrics" => (
+                        200,
+                        format!(
+                            "# HELP smp_conns_active Currently open connections\n\
+                             # TYPE smp_conns_active gauge\n\
+                             smp_conns_active {active}\n\
+                             # HELP smp_conns_accepted_total Accepted connections\n\
+                             # TYPE smp_conns_accepted_total counter\n\
+                             smp_conns_accepted_total {accepted}\n\
+                             # HELP smp_conns_rejected_total Connections refused (caps)\n\
+                             # TYPE smp_conns_rejected_total counter\n\
+                             smp_conns_rejected_total {rejected}\n\
+                             # HELP smp_uptime_seconds Process uptime\n\
+                             # TYPE smp_uptime_seconds gauge\n\
+                             smp_uptime_seconds {up}\n"
+                        ),
+                    ),
+                    _ => (404, "not found\n".to_string()),
+                };
+                let reason = if code == 200 { "OK" } else { "Not Found" };
+                let resp = format!(
+                    "HTTP/1.1 {code} {reason}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        Ok(local)
     }
 
     /// Accept loop (blocking). Spawns a pump thread per connection.
@@ -1365,6 +1456,7 @@ impl Engine {
             let cur = self.conns.fetch_add(1, Ordering::Relaxed);
             if cur >= self.max_conns {
                 self.conns.fetch_sub(1, Ordering::Relaxed);
+                self.metrics.conns_rejected.fetch_add(1, Ordering::Relaxed);
                 drop(tcp);
                 continue;
             }
@@ -1376,6 +1468,7 @@ impl Engine {
                 if *e >= self.max_conns_per_ip {
                     drop(m);
                     self.conns.fetch_sub(1, Ordering::Relaxed);
+                    self.metrics.conns_rejected.fetch_add(1, Ordering::Relaxed);
                     drop(tcp);
                     continue;
                 }
@@ -1400,7 +1493,9 @@ impl Engine {
                     }
                 }
             }) {
-                Ok(_) => {}
+                Ok(_) => {
+                    self.metrics.conns_accepted.fetch_add(1, Ordering::Relaxed);
+                }
                 Err(e) => {
                     eprintln!("[engine] failed to spawn conn thread: {e}");
                     self.conns.fetch_sub(1, Ordering::Relaxed);
