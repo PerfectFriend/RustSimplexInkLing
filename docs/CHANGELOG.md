@@ -37,6 +37,9 @@ public simplex.im relays (SMP v17–v23 7/7; XFTP 1 MiB byte-exact; NTF PING→P
   `ids_wire_layout_matches_abnf`.
   220 tests total, 0 failed; clippy clean.
 - `#[derive(PartialEq)]` on `Command` and `BrokerMsg` (required by round-trip assertions).
+- `tests/fuzz_parse.rs` extended: asserts replace swallowed errors (panics now fail the test);
+  added pad/unpad/sb_chain/ntf unpad coverage (2000 random buffers, no panics).
+- CI: experimental `test-os` job (macOS + Windows, continue-on-error) to derisk the ubuntu-only matrix.
 - **Security (rev.20):** removed env-gated secret dumps (`SMP_DUMP`) in `sb_chain.rs`/`client.rs`
   (chain key, DH secret, ephemeral keys written to a hardcoded dev path); `PinVerifier` now compares
   pins constant-time (`crate::crypto::ct_eq32`); `SECURITY.md` documents debug outputs.

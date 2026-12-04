@@ -80,10 +80,10 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 - R3.4 ✅ (rev.19–20) README RU/EN/ES fact-pass выполнен 2026-12-04 (даты, phone-level interop — нет, SBOM 226, live-таблицы честные). Полный литературный рерайт не делался — ради правды достаточно fact-pass'а.
 
 ### R4 — Hardening (2–4 недели)
-- R4.1 cargo-fuzz на парсерах (frame, exp_pad, hello, chain) — хотя бы seed-корпус + nightly job.
+- R4.1 (rev.21) Fuzz-smoke расширен: assert-ы вместо проглатывания ошибок в random-секции, покрытие pad/unpad/sb_chain/ntf unpad (2000 буферов). Полный cargo-fuzz + nightly — за владельцем (нужен nightly toolchain). CI `fuzz smoke` уже гоняет `tests/fuzz_parse.rs` в release.
 - R4.2 ✅ (rev.20) `simplex_secretbox_open` — тег сравнивается XOR-аккумуляцией без early-exit ✔; PinVerifier — `!=` на `[u8;32]` заменён на CT-сравнение (`crate::crypto::ct_eq32`) в обеих точках; тесты 220/0.
 - R4.3 ✅ (rev.20) sb_chain ревью: **найден и устранён бэкдор отладки** — env-gated `SMP_DUMP` в `sb_chain.rs`/`client.rs` писал chain key / nonce / DH-секрет / `eph_priv` по жёстко прошитому dev-пути (`target/smp_debug/`) и в `/tmp`. Оставлен только feature-gated (`debug-dump`) и 0600 `SMP_DUMP_RAW`; `SMP_DEBUG` (metadata-only stderr) оставлен. Секреты больше не пишутся на диск ни при каких env. `SECURITY.md` дополнен разделом «Отладочные выводы и окружение».
-- R4.4 Windows/macOS CI runners (сейчас ubuntu-only).
+- R4.4 (rev.21) Добавлен experimental job `test-os` в CI (macos-latest + windows-latest, continue-on-error: true). Зелень не гарантирована (openssl-sys), не блокирует main; включать в required checks — после стабилизации.
 
 ### R5 — После 1.0 (parked)
 - PQDK/ML-KEM hybrid (когда upstream simplexmq включит в stable),

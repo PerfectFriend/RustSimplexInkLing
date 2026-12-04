@@ -38,11 +38,32 @@ fn mutated_blocks_and_commands_do_not_panic() {
         for x in b.iter_mut() {
             *x = xorshift(&mut st) as u8;
         }
-        let _ = std::panic::catch_unwind(|| decode_block(&b));
+        assert!(std::panic::catch_unwind(|| { let _ = decode_block(&b); }).is_ok());
         let cmd: Vec<u8> = (0..(xorshift(&mut st) % 256) as usize).map(|_| xorshift(&mut st) as u8).collect();
-        let _ = std::panic::catch_unwind(|| parse_broker(&cmd));
+        assert!(std::panic::catch_unwind(|| { let _ = parse_broker(&cmd); }).is_ok());
         let mut tr = cmd.clone();
         tr.push(0);
-        let _ = std::panic::catch_unwind(|| decode_transmission(&tr));
+        assert!(std::panic::catch_unwind(|| { let _ = decode_transmission(&tr); }).is_ok());
+    }
+}
+
+#[test]
+fn pad_unpad_and_sb_chain_do_not_panic() {
+    use smp_rs::{encoding, ntf, sb_chain};
+    let mut st = 0xDEAD_BEEF_CAFE_F00Du64;
+    for _ in 0..2000 {
+        let n = (xorshift(&mut st) % 2048) as usize;
+        let buf: Vec<u8> = (0..n).map(|_| xorshift(&mut st) as u8).collect();
+        assert!(std::panic::catch_unwind(|| { let _ = encoding::unpad(&buf); }).is_ok());
+        assert!(std::panic::catch_unwind(|| { let _ = sb_chain::unpad(buf.clone()); }).is_ok());
+        assert!(std::panic::catch_unwind(|| { let _ = sb_chain::unpad_block(&buf); }).is_ok());
+        assert!(std::panic::catch_unwind(|| { let _ = ntf::unpad_ntf_block(&buf); }).is_ok());
+        // pad→unpad roundtrip of random plaintext must never panic either
+        if n + 2 <= 16384 {
+            if let Ok(p) = encoding::pad(&buf, 16384) {
+                let _ = sb_chain::unpad(p.clone());
+                let _ = encoding::unpad(&p);
+            }
+        }
     }
 }
