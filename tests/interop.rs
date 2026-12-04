@@ -166,6 +166,119 @@ fn tls_mitm_evil_leaf_with_pinned_ca_rejected() {
 }
 
 
+/// Hostile chain 1: expired leaf signed by the pinned CA. The pin matches (hash of the
+/// offline CA), only the leaf validity period is wrong — webpki's time check must reject.
+#[test]
+fn tls_expired_leaf_rejected() {
+    use rcgen::{
+        date_time_ymd, BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName,
+        DnType, ExtendedKeyUsagePurpose, IsCa, KeyUsagePurpose, KeyPair, PKCS_ED25519,
+    };
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+    use smp_rs::crypto::sha256;
+
+    let ca_kp = KeyPair::generate_for(&PKCS_ED25519).unwrap();
+    let mut ca_params = CertificateParams::new(vec!["interop-test-ca".to_string()]).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::DigitalSignature];
+    let mut dn = DistinguishedName::new();
+    dn.push(DnType::CommonName, "interop-test CA");
+    ca_params.distinguished_name = dn;
+    let ca = CertifiedIssuer::self_signed(ca_params, ca_kp).unwrap();
+    let pinned_hash = sha256(ca.der());
+
+    let leaf_kp = KeyPair::generate_for(&PKCS_ED25519).unwrap();
+    let mut leaf_params = CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap();
+    leaf_params.not_before = date_time_ymd(2020, 1, 1);
+    leaf_params.not_after = date_time_ymd(2020, 12, 31);
+    leaf_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    let mut ldn = DistinguishedName::new();
+    ldn.push(DnType::CommonName, "127.0.0.1");
+    leaf_params.distinguished_name = ldn;
+    let leaf = leaf_params.signed_by(&leaf_kp, &ca).unwrap();
+
+    let chain: Vec<CertificateDer<'static>> = vec![
+        CertificateDer::from(leaf.der().to_vec()),
+        CertificateDer::from(ca.der().to_vec()),
+    ];
+    let key = PrivatePkcs8KeyDer::from(leaf_kp.serialize_der());
+    let cfg = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(chain, key.into())
+        .unwrap();
+    let cfg = std::sync::Arc::new(cfg);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let conn = rustls::ServerConnection::new(cfg.clone()).unwrap();
+            let mut st = rustls::StreamOwned::new(conn, s);
+            let mut buf = [0u8; 4096];
+            let _ = std::io::Read::read(&mut st, &mut buf); // handshake happens here; client aborts
+        }
+    });
+
+    let r = Client::connect_tls(addr, "127.0.0.1", pinned_hash);
+    assert!(r.is_err(), "expired leaf must be rejected by webpki time check");
+}
+
+/// Hostile chain 2: leaf with EKU=clientAuth only (no serverAuth). The pin matches, the
+/// signature chain is valid — only the extended key usage is wrong. Must be rejected.
+#[test]
+fn tls_clientauth_only_leaf_rejected() {
+    use rcgen::{
+        BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName, DnType,
+        ExtendedKeyUsagePurpose, IsCa, KeyUsagePurpose, KeyPair, PKCS_ED25519,
+    };
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+    use smp_rs::crypto::sha256;
+
+    let ca_kp = KeyPair::generate_for(&PKCS_ED25519).unwrap();
+    let mut ca_params = CertificateParams::new(vec!["interop-test-ca2".to_string()]).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::DigitalSignature];
+    let mut dn = DistinguishedName::new();
+    dn.push(DnType::CommonName, "interop-test CA 2");
+    ca_params.distinguished_name = dn;
+    let ca = CertifiedIssuer::self_signed(ca_params, ca_kp).unwrap();
+    let pinned_hash = sha256(ca.der());
+
+    let leaf_kp = KeyPair::generate_for(&PKCS_ED25519).unwrap();
+    let mut leaf_params = CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap();
+    leaf_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    // only clientAuth — a server must present serverAuth
+    leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    let mut ldn = DistinguishedName::new();
+    ldn.push(DnType::CommonName, "127.0.0.1");
+    leaf_params.distinguished_name = ldn;
+    let leaf = leaf_params.signed_by(&leaf_kp, &ca).unwrap();
+
+    let chain: Vec<CertificateDer<'static>> = vec![
+        CertificateDer::from(leaf.der().to_vec()),
+        CertificateDer::from(ca.der().to_vec()),
+    ];
+    let key = PrivatePkcs8KeyDer::from(leaf_kp.serialize_der());
+    let cfg = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(chain, key.into())
+        .unwrap();
+    let cfg = std::sync::Arc::new(cfg);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let conn = rustls::ServerConnection::new(cfg.clone()).unwrap();
+            let mut st = rustls::StreamOwned::new(conn, s);
+            let mut buf = [0u8; 4096];
+            let _ = std::io::Read::read(&mut st, &mut buf);
+        }
+    });
+
+    let r = Client::connect_tls(addr, "127.0.0.1", pinned_hash);
+    assert!(r.is_err(), "clientAuth-only leaf must be rejected for a TLS server");
+}
+
 #[test]
 fn auth_rejected_for_wrong_key() {
     let addr = start_plain();
