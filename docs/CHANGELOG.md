@@ -31,6 +31,10 @@ remaining gates.
   `ids_wire_layout_matches_abnf`.
   217 tests total, 0 failed; clippy clean.
 - `#[derive(PartialEq)]` on `Command` and `BrokerMsg` (required by round-trip assertions).
+- Local XFTP full-cycle vs stock `simplexchat/xftp-server` v7.1.0: 64 KiB and 1 MiB byte-exact
+  (FNEW→FPUT→FGET→FDEL, sha256 match) — see `docs/live/live-xftp-local-2026-12-04.log`.
+  The public-relay "partial" 64 KiB result is server-side storage (`/srv/xftp` missing), not a
+  client defect. Also fixed a probe panic on error payloads (`src/bin/xftp_h2_v71.rs`).
 - Earlier in this cycle (tagged v0.99.4+): sb_chain double-HSalsa20 fix, hostile-chain TLS tests
   (expired leaf, clientAuth-only EKU) — see `docs/plans/2026-12-04-evolution-v2.md`.
 

@@ -1,0 +1,29 @@
+# Live local XFTP interop — 2026-12-04 (resolves plan R2.6)
+#
+# Target: official simplexchat/xftp-server v7.1.0 (docker, image digest 9096b5b6ebb5542dab3bc9762682df21c8bf6143473c4ac9499320361c6e45b8)
+#   docker run -d --name xftp-test -e ADDR=127.0.0.1 -e QUOTA=1gb -e PASS= -p 127.0.0.1:8443:443 simplexchat/xftp-server:latest
+#   (empty PASS => upload allowed; ADDR takes effect only on first init — fresh /etc/opt/simplex-xftp)
+# Container startup quirk: /srv/xftp does NOT exist in the image; FPUT fails with
+#   [ERROR] receiveFile error: /srv/xftp/<id>: withFile: does not exist
+# and the client sees `ERR FILE_IO`. Fix inside container: mkdir -p /srv/xftp && chmod 777 /srv/xftp
+#   → this is the same FPUT failure class seen on the public relay on 2026-12-04 ("partial" 64KiB),
+#   i.e. server-side storage, NOT a client bug.
+# CA fingerprint (fresh container, changes per re-init): LR2Z4KaMM7pO0jghtNPrGKiru2BMN7ZNtgNnbTo7sBc=
+# Probe: src/bin/xftp_h2_v71.rs (cargo build --offline --features v71-probes --bin xftp-h2-v71)
+#
+# Result (byte-exact, both directions):
+#   TLS+ALPN xftp/1 OK, CA pin matches; handshake v4 accepted
+#   PING -> PONG
+#   [64KiB] FNEW -> SIDS; FPUT -> OK; FGET -> decrypt OK, 65536 B, sha256 match (fee47b1f...)
+#   [64KiB] FDEL -> OK
+#   [1MiB]  FNEW -> SIDS; FPUT -> OK (1064960 B on wire); FGET -> decrypt OK, 1048576 B, sha256 match (b23f1c37...)
+#   [1MiB]  FDEL -> OK
+#   XFTP ROUNDTRIP 64KiB byte-exact=true
+#   XFTP ROUNDTRIP 1MiB byte-exact=true
+#
+# Notes:
+# - The probe used to panic (index out of bounds) when FGET's echoed error payload contained "FILE";
+#   now matches b"FILE " and bounds-checks every field. Rebuilt and re-verified 2026-12-04.
+# - Public relay xftp1.simplex.im still shows "partial" for the 64KiB single-shot FPUT while
+#   1MiB chunked succeeds — consistent with relay-side storage/entitlement, not with the client codec.
+# - Container removed after the run (image kept locally: simplexchat/xftp-server:latest).

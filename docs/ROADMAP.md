@@ -1,9 +1,9 @@
 # ROADMAP — simplex-rs
 
-> **Обновлено 2026-12-04 (ревизия 16):** wire-codec Maybe исправлен по ABNF (queueReqData/ntfCreds/queueMode/basicAuth), +spec-golden векторы; 217 тестов, clippy clean. Ранее: sb_chain разблокирован (двойной HSalsa20), живой прогон зелёный. MSRV → 1.88.
+> **Обновлено 2026-12-04 (ревизия 17):** wire-codec Maybe исправлен по ABNF (queueReqData/ntfCreds/queueMode/basicAuth) +spec-golden; XFTP 64 KiB/1 MiB byte-exact против локального стокового xftp-server v7.1.0 (R2.6 закрыт); 217 тестов, clippy clean. Ранее: sb_chain разблокирован (двойной HSalsa20). MSRV → 1.88.
 > Актуальный план: **`docs/plans/2026-12-04-evolution-v2.md`** (supersedes 2026-12-03 final-evolution).
 >
-> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 16).
+> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 17).
 > Этот файл — краткая история и указатель; правки вносятся вместе с планом.
 
 ## Done (v0.50–v0.61)

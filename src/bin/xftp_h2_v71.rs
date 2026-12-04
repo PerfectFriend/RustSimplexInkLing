@@ -249,12 +249,37 @@ async fn file_cycle(
     if gr.len() >= 2 {
         let gl = u16::from_be_bytes([gr[0], gr[1]]) as usize;
         let gp = &gr[2..(2 + gl).min(gr.len())];
-        if let Some(pos) = gp.windows(4).position(|w| w == b"FILE") {
+        // Require "FILE " (with trailing space) so error payloads like "ERR FILE_IO"
+        // don't get parsed as a FILE record (was: panic: index out of bounds).
+        if let Some(pos) = gp.windows(5).position(|w| w == b"FILE ") {
             let mut q = pos + 5;
-            let kl = gp[q] as usize; q += 1;
-            let sdh_spki = &gp[q..q + kl]; q += kl;
-            let nonce: [u8; 24] = gp[q..q + 24].try_into().unwrap();
-            let (_, sdh_raw) = smp_rs::crypto::parse_spki(sdh_spki).expect("sDhKey");
+            let read = |gp: &[u8], q: &mut usize, n: usize| -> Option<Vec<u8>> {
+                if *q + n > gp.len() {
+                    return None;
+                }
+                let s = gp[*q..*q + n].to_vec();
+                *q += n;
+                Some(s)
+            };
+            let parsed = (|| {
+                let kl = *read(gp, &mut q, 1)?.first()? as usize;
+                let sdh_spki = read(gp, &mut q, kl)?;
+                let nonce_v = read(gp, &mut q, 24)?;
+                Some((sdh_spki, nonce_v))
+            })();
+            let mut nonce = [0u8; 24];
+            let sdh_spki = match parsed {
+                Some((spki, n)) => {
+                    nonce.copy_from_slice(&n);
+                    spki
+                }
+                None => {
+                    println!("  {}", summary.replace("FGET", "FGET(malformed FILE record)"));
+                    Vec::new()
+                }
+            };
+            if sdh_spki.is_empty() { /* fall through with ok=false */ } else {
+            let (_, sdh_raw) = smp_rs::crypto::parse_spki(&sdh_spki).expect("sDhKey");
             let shared = smp_rs::crypto::x25519_dh(&r_dh_secret, &smp_rs::crypto::x25519_public(sdh_raw));
             let enc_packet = if gr.len() > BLOCK { &gr[BLOCK..] } else { &[][..] };
             let reordered = [
@@ -278,6 +303,7 @@ async fn file_cycle(
                     summary = format!("{label}: FGET DECRYPT FAILED");
                     println!("  {}", summary);
                 }
+            }
             }
         } else if let Some(pos) = gp.windows(3).position(|w| w == b"ERR") {
             summary = format!(
