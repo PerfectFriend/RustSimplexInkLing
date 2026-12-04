@@ -100,12 +100,6 @@ pub fn decrypt_block(ck: &[u8; 32], block: &[u8]) -> Result<([u8; 32], Vec<u8>),
         return Err("bad block size");
     }
     let (ck2, key, nonce) = sbc_hkdf(ck)?;
-    if std::env::var("SMP_DUMP").is_ok() {
-        std::fs::write("/tmp/smp_block.bin", block).ok();
-        std::fs::write("/tmp/smp_ck.bin", ck).ok();
-        std::fs::write("/tmp/smp_key.bin", key).ok();
-        std::fs::write("/tmp/smp_nonce.bin", nonce).ok();
-    }
     let pt = simplex_secretbox_open(&key, &nonce, block).ok_or("bad tag")?;
     Ok((ck2, unpad_block(&pt)?))
 }
@@ -120,9 +114,6 @@ pub fn strict_keys(session_id: &[u8], secret: &[u8], client: bool) -> Result<([u
 pub fn write_block_encrypted<W: Write>(w: &mut W, ck: &mut [u8; 32], encoded_block: &[u8]) -> std::io::Result<()> {
     let (next, ct) = encrypt_block(ck, encoded_block).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     *ck = next;
-    if std::env::var("SMP_DUMP").is_ok() {
-        std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/ping_block.bin", &ct).ok();
-    }
     w.write_all(&ct)?;
     w.flush()
 }

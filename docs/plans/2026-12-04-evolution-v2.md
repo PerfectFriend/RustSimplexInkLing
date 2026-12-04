@@ -64,7 +64,7 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 2. **R2.2 ✅** XFTP live: **chunked 1 MiB FPUT→FGET, sha256 match — OK**.
    (64 KiB FNEW→FGET→FDEL — **закрыт локально** rev.17: byte-exact против стокового `xftp-server` v7.1.0; «partial» на публичном реле = серверный `/srv/xftp missing`, не клиент.)
 3. **R2.3 ✅** NTF `PING→PONG` через библиотечный `NtfClient`, CA-pinned — OK.
-   NTF signed commands (SNEW/TNEW) — **не сделано** (нужны Ed25519 auth-keys + PKCS#8/SPKI; см. §4 RELEASE-READINESS).
+   NTF signed commands (SNEW/TNEW) — **реализованы и протестированы локально** (Ed25519 auth-keys, `sign_ntf_command`, wire `TNEW`/`SNEW` → `IDTKN`/`IDSUB`; `tests/ntf_server_e2e.rs`, `tests/ntf_wire.rs`, `tests/ntf_client_e2e.rs`). Live-проверка против публичного NTF невозможна: сервис не выдаёт токены сторонним клиентам (лимитация на стороне сервера, не кода).
 4. **R2.4 ✅** Негативные тесты PinVerifier добавлены: `tls_expired_leaf_rejected`,
    `tls_clientauth_only_leaf_rejected` (всего 212 тестов green).
 5. **R2.5 ✅ (rev.16)** Вопрос SNI/hostname verification — закрыт документом: `docs/SECURITY.md` §«SNI и hostname verification» (2026-12-04). Pin по keyHash — намеренный дизайн, DNS-имя не проверяется; `with_sni=false` для egress-фильтров. Ограничение: смена ключа роутера = новый pin (by design).
@@ -74,15 +74,15 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 
 ### R3 — Релиз 1.0 (1 неделя после R2)
 - R3.1 ✅ (rev.19) State-machine — `docs/state-machine.md` + `tests/reconnect_policy.rs`: bounded/monotone/saturating backoff (20k randomized triples), retry-once semantics, cap at u32::MAX, без паник. (Полная FSM-proptest «любая последовательность событий» потребовала бы явного FSM в коде — его нет; контракт зафиксирован по существующей реализации.)
-- R3.2 `cargo-deny` (лицензии), SBOM-проверка tag-пути в release.yml.
+- R3.2 частично (rev.20): license-аудит 167 зависимостей через `cargo metadata` — все permissive (у `r-efi` LGPL только как одна из OR-опций; copyleft в силу не вступает). SBOM-проверка tag-пути: `scripts/sbom.py` прогнан — CycloneDX 1.5, 226 components, OK (в release.yml уже вызывается). `cargo deny` бинарь локально не установлен; advisory-слой уже покрыт CI job `security audit`.
 - R3.3 v1.0.0: tag, changelog, crates.io publish (нужен `CARGO_REGISTRY_TOKEN` + подтверждение
   владельца — **не публиковать без явного "да"**).
-- R3.4 README переписать под правду: что работает, с датами; "phone-level interop — нет".
+- R3.4 ✅ (rev.19–20) README RU/EN/ES fact-pass выполнен 2026-12-04 (даты, phone-level interop — нет, SBOM 226, live-таблицы честные). Полный литературный рерайт не делался — ради правды достаточно fact-pass'а.
 
 ### R4 — Hardening (2–4 недели)
 - R4.1 cargo-fuzz на парсерах (frame, exp_pad, hello, chain) — хотя бы seed-корпус + nightly job.
-- R4.2 Constant-time review `simplex_secretbox_open` (тег-сравнение) и PinVerifier.
-- R4.3 Side-channel ревью sb_chain (ветвления по данным).
+- R4.2 ✅ (rev.20) `simplex_secretbox_open` — тег сравнивается XOR-аккумуляцией без early-exit ✔; PinVerifier — `!=` на `[u8;32]` заменён на CT-сравнение (`crate::crypto::ct_eq32`) в обеих точках; тесты 220/0.
+- R4.3 ✅ (rev.20) sb_chain ревью: **найден и устранён бэкдор отладки** — env-gated `SMP_DUMP` в `sb_chain.rs`/`client.rs` писал chain key / nonce / DH-секрет / `eph_priv` по жёстко прошитому dev-пути (`target/smp_debug/`) и в `/tmp`. Оставлен только feature-gated (`debug-dump`) и 0600 `SMP_DUMP_RAW`; `SMP_DEBUG` (metadata-only stderr) оставлен. Секреты больше не пишутся на диск ни при каких env. `SECURITY.md` дополнен разделом «Отладочные выводы и окружение».
 - R4.4 Windows/macOS CI runners (сейчас ubuntu-only).
 
 ### R5 — После 1.0 (parked)

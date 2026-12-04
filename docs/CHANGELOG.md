@@ -31,6 +31,9 @@ remaining gates.
   `ids_wire_layout_matches_abnf`.
   220 tests total, 0 failed; clippy clean.
 - `#[derive(PartialEq)]` on `Command` and `BrokerMsg` (required by round-trip assertions).
+- **Security (rev.20):** removed env-gated secret dumps (`SMP_DUMP`) in `sb_chain.rs`/`client.rs`
+  (chain key, DH secret, ephemeral keys written to a hardcoded dev path); `PinVerifier` now compares
+  pins constant-time (`crate::crypto::ct_eq32`); `SECURITY.md` documents debug outputs.
 - Docs fact-pass (rev.19): README (RU/EN/ES) no longer claims relay-disabled proxy /
   public-relay 64 KiB FPUT success — both were our bugs/relay-side storage, now documented
   accurately; SBOM count 219→226; ES test count 209→220; live-interop log got a dated correction.
