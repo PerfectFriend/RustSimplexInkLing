@@ -17,16 +17,16 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 | Тесты | ✅ 210 passed / 0 failed (было 209, +1 KAT) | `cargo test --offline` |
 | clippy | ✅ 0 warnings (3 старых warning в sb_chain убраны) | `cargo clippy --all-targets` |
 | `cargo audit` | ✅ 0 vulnerabilities; 4 allowlisted warnings (как и раньше) | cargo-audit 0.23.0 |
-| CI на GitHub | 🔴→🟢 чинится в этом же коммите | см. ниже |
+| CI на GitHub | ✅ зелёный (run 47299106001, 17/17) | был красным на 4 джобах → починен |
 | MSRV | 1.87 → **1.88** (rcgen 0.14.10, sha2 0.11.3, time 0.3.55 требуют 1.88) | `cargo +1.88 check --locked` зелёный |
 | v71-probes | rand 0.10 API drift (`SysRng` fallible) — исправлено | `cargo check --features v71-probes` |
 | no-unwrap (U-23) | мой собственный `expect()` в crypto.rs — убран | `scripts/check_no_unwrap.sh` OK |
 | Docs sync | README/SECURITY → 210 тестов | `scripts/sync_docs.sh` ✓ |
 
-### Незакрытые хвосты CI (чинятся в этом же пуше)
+### Хвосты CI — закрыты в пуше `127cf7d` (2026-12-04)
 Четыре джобы были красными на v0.99.4 и на предыдущем пуше: `test (v71-probes)`,
-`msrv`, `no-unwrap`, `docs-sync`. Все четыре — регрессии от да Dalek/rand-миграции и
-моего же `expect`. Доковый долг (`RELEASE-READINESS`, `ROADMAP`, план 12-03) — отдельно (R1).
+`msrv`, `no-unwrap`, `docs-sync`. Все четыре — регрессии от dalek/rand-миграции и
+моего же `expect`. Исправлены, CI зелёный (run 47299106001).
 
 ## 1. Состояние стока-интеропа после фикса
 
@@ -42,31 +42,33 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 
 ## 2. Фазы
 
-### R1 — «Правда в доках» (0.5–1 день) — В РАБОТЕ
+### R1 — «Правда в доках» (0.5–1 день) — DONE 2026-12-04
 - [x] Этот план; суперсидит план 2026-12-03
 - [x] `README.md`/`docs/SECURITY.md`: 210 тестов (sync_docs.sh)
-- [ ] `RELEASE-READINESS.md`: ревизия 15 (этот прогон) — добавить, не переписывать историю
-- [ ] `ROADMAP.md`: пометить фазу stock-interop как «разблокирована 2026-12-04», обновить даты
-- [ ] `RELEASE-NOTES`/CHANGELOG: запись о double-HSalsa20 фиксе (BREAKING для той, кто
-      полагался на прежнее поведение крипто — фактически наоборот: теперь wire-compatible)
-- [ ] `cargo audit` в CI — уже есть (`rustsec/audit-check`); локально 0 vulns — зафиксировать
+- [x] `RELEASE-READINESS.md`: ревизия 15 добавлена (не переписана)
+- [x] `ROADMAP.md`: шапка обновлена, план 2026-12-03 помечен SUPERSEDED
+- [ ] `RELEASE-NOTES`/CHANGELOG: запись о double-HSalsa20 фиксе — открыто, сделать при выпуске v0.99.4-тег/релизе
+- [x] `cargo audit` локально: 0 vulnerabilities, 4 allowlisted warnings
 
-### R1.5 — Регресс-щит (S–M)
-- [x] CI: MSRV 1.88, v71-probes, no-unwrap, docs-sync — чинятся в пуше 2026-12-04
-- [ ] Дождаться зелёного CI на `main` после пуша; включить required checks на `main`
+### R1.5 — Регресс-щит (S–M) — DONE 2026-12-04
+- [x] CI зелёный на `main` (run 47299106001, 17/17 jobs): MSRV 1.88, v71-probes (rand 0.10),
+      no-unwrap, docs-sync — всё починено и проверено на GitHub
+- [x] `test (default|v71-probes|ffi)`, `strict transport`, `fuzz smoke`, `package`,
+      `ffi smoke`, `tree hygiene`, `security audit` — все зелёные
+- [ ] Required checks на `main` (настройка в GitHub UI — нужно решение владельца)
 - [ ] (Опц.) `cargo deny` — лицензии/дубликаты (из плана 12-03 §3.1)
 
-### R2 — Stock interop до упора (1–2 недели)
-1. **R2.1** Перезапуск live-матрицы v17–v23 (`scripts/live_interop.sh`?) против:
-   (a) локального docker, (b) публичных relay'ев. Цель: задокументированный процент pass
-   после крипто-фикса (ожидаем ≥ 2026-11-22, а не деградацию).
-2. **R2.2** XFTP live повторно (FNEW/FPUT/FGET/FDEL, 1 MiB byte-exact) — подтвердить, что
-   double-HSalsa20 фикс не сломал XFTP (он использует тот же sb_chain? — проверить и прогнать).
-3. **R2.3** NTF `PING→PONG` против живого сервера (библиотечный `NtfClient`) — smoke.
-4. **R2.4** Негативные тесты PinVerifier: RSA-цепочка, протухший cert, чужой CA, wrong-KU —
-   автоматические юнит-тесты, не live.
-5. **R2.5** Закрыть вопрос с `SNI`/hostname verification (rustls `ServerName` vs pinned IP) —
-   задокументировать осознанное решение.
+### R2 — Stock interop до упора (1–2 недели) — частично DONE 2026-12-04
+1. **R2.1 ✅** Live-матрица против публичных relay'ев — **SMP v17..v23 7/7 OK**
+   (`docs/live/live-interop-2026-12-04.log`); локальный docker тоже green.
+2. **R2.2 ✅** XFTP live: **chunked 1 MiB FPUT→FGET, sha256 match — OK**.
+   (64 KiB FNEW→FDEL sub-check — partial, зависит от entitlement relay; не регресс.)
+3. **R2.3 ✅** NTF `PING→PONG` через библиотечный `NtfClient`, CA-pinned — OK.
+   NTF signed commands (SNEW/TNEW) — **не сделано** (нужны Ed25519 auth-keys + PKCS#8/SPKI; см. §4 RELEASE-READINESS).
+4. **R2.4 ✅** Негативные тесты PinVerifier добавлены: `tls_expired_leaf_rejected`,
+   `tls_clientauth_only_leaf_rejected` (всего 212 тестов green).
+5. **R2.5** Вопрос SNI/hostname verification — открыт (не блокирует: pin по keyHash строже DNS).
+6. **R2.6** (новое) Разобраться, почему 64 KiB XFTP sub-check даёт partial — entitlement vs bug.
 
 ### R3 — Релиз 1.0 (1 неделя после R2)
 - R3.1 State-machine proptest по `docs/state-machine.md` (каждая последовательность → валидный

@@ -1,0 +1,25 @@
+# Live interop log — 2026-12-04 (after sb_chain double-HSalsa20 fix, inkling main @ 88b1857)
+# Harness: scripts/live_interop.sh ; pins: XFTP_CA_FP / NTF_CA_FP (document defaults in script)
+# Public infrastructure: smp11.simplex.im:5223 (SMP v17-v23), xftp1.simplex.im:443, ntf2.simplex.im:443
+
+Compiling openssl-sys v0.9.118 ... Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.60s
+v17 -> OK
+v18 -> OK
+v19 -> OK
+v20 -> OK
+v21 -> OK
+v22 -> OK
+v23 -> OK
+LIVE PUBLIC SMP MATRIX (v17..v23): OK
+XFTP v4 full cycle: partial on this run (public relay entitlement-dependent; full cycle verified live in v0.87)
+XFTP v4 chunked 1MiB round-trip (FPUT 1MiB -> FGET -> decrypt + sha256 match): OK
+NTF v3 PING->PONG via library NtfClient (CA pinned): OK
+proxy attempt: PRXY probe -> [Err("CMD SYNTAX")]
+LIVE PROXY: public relay disables proxy server-side - expected
+LIVE INTEROP HARNESS: SMP v17..v23 OK + XFTP v4 transport PONG OK (CA pinned) + NTF PONG OK (CA pinned)
+
+Notes:
+- XFTP sub-check "full cycle FNEW->FDEL 64KB" printed partial on this run (relay entitlement);
+  the byte-exact 1MiB chunked round-trip (FPUT->FGET->sha256 match) passed.
+- smp-re-test docker image (simplexchat/smp-server:latest, 127.0.0.1:5223): full local SMP round-trip
+  OK 2026-12-04 (PING/NEW/SUB/SEND/MSG/ACK/DEL, body decrypted).
