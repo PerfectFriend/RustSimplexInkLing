@@ -29,8 +29,12 @@ remaining gates.
   for all 20 `Command` variants, all 13 `BrokerMsg` variants, and `pad`/`unpad`.
 - `tests/wire.rs`: ABNF golden vectors `new_command_wire_layout_matches_abnf`,
   `ids_wire_layout_matches_abnf`.
-  217 tests total, 0 failed; clippy clean.
+  220 tests total, 0 failed; clippy clean.
 - `#[derive(PartialEq)]` on `Command` and `BrokerMsg` (required by round-trip assertions).
+- `docs/state-machine.md` + `tests/reconnect_policy.rs`: the connection lifecycle is now
+  documented (dial → TLS → SMP handshake → session, retry-once policy with bounded backoff,
+  fail-closed session-id binding, resubscribe-on-reconnect) and property-tested
+  (20k randomized triples: bounded/monotone/saturating backoff; `u32::MAX` attempt; zero base).
 - Local XFTP full-cycle vs stock `simplexchat/xftp-server` v7.1.0: 64 KiB and 1 MiB byte-exact
   (FNEW→FPUT→FGET→FDEL, sha256 match) — see `docs/live/live-xftp-local-2026-12-04.log`.
   The public-relay "partial" 64 KiB result is server-side storage (`/srv/xftp` missing), not a

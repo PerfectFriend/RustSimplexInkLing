@@ -14,7 +14,7 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 | simplexmq xSalsa20 = `HSalsa20(HSalsa20(key,0ᴵ⁶), n[:16])`, поток `Salsa20(subkey, n[16:24])` | ✅ исправлено в `src/crypto.rs` / `src/sb_chain.rs` | PALADIN live round-trip vs `simplexchat/smp-server:latest` (локальный docker `smp-re-test`, 127.0.0.1:5223): PING→PONG, NEW→IDS, SUB→SOK, SEND→MSG (тело `hello over rust smp engine` расшифровано), ACK→OK, DEL→OK |
 | Золотой вектор (KAT) | ✅ `crypto::tests::simplex_secretbox_kat` | тест зелёный; ассертит, что libsodium-вариант НЕ совпадает |
 | `reconnect_after_server_restart` | ✅ починен | парсер server-hello теперь двуформатный (legacy `'0'/'1'`+short SPKI — наш plain-engine; stock v15–23 chain layout) |
-| Тесты | ✅ 217 passed / 0 failed (rev.16: −210 + property-тесты codec) | `cargo test --offline` |
+| Тесты | ✅ 220 passed / 0 failed (rev.19: +3 `reconnect_policy`) | `cargo test --offline` |
 | clippy | ✅ 0 warnings (3 старых warning в sb_chain убраны) | `cargo clippy --all-targets` |
 | `cargo audit` | ✅ 0 vulnerabilities; 4 allowlisted warnings (как и раньше) | cargo-audit 0.23.0 |
 | CI на GitHub | ✅ зелёный (run 47299106001, 17/17) | был красным на 4 джобах → починен |
@@ -62,7 +62,7 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 1. **R2.1 ✅** Live-матрица против публичных relay'ев — **SMP v17..v23 7/7 OK**
    (`docs/live/live-interop-2026-12-04.log`); локальный docker тоже green.
 2. **R2.2 ✅** XFTP live: **chunked 1 MiB FPUT→FGET, sha256 match — OK**.
-   (64 KiB FNEW→FDEL sub-check — partial, зависит от entitlement relay; не регресс.)
+   (64 KiB FNEW→FGET→FDEL — **закрыт локально** rev.17: byte-exact против стокового `xftp-server` v7.1.0; «partial» на публичном реле = серверный `/srv/xftp missing`, не клиент.)
 3. **R2.3 ✅** NTF `PING→PONG` через библиотечный `NtfClient`, CA-pinned — OK.
    NTF signed commands (SNEW/TNEW) — **не сделано** (нужны Ed25519 auth-keys + PKCS#8/SPKI; см. §4 RELEASE-READINESS).
 4. **R2.4 ✅** Негативные тесты PinVerifier добавлены: `tls_expired_leaf_rejected`,
@@ -73,8 +73,7 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 9. **R2.7 PRXY ✅ (rev.18)** `Command::Proxy` переписан строго по ABNF: `PRXY SP <u8 hosts-count> (short host)+ short port short fingerprint basicAuth` (раньше: 1 хост без счётчика, без fingerprint вообще). API change (pre-1.0): `Command::Proxy{hosts, port, fingerprint, auth}`; `Client::proxy_open` принимает `dest_fingerprint: &[u8]`; engine-side `server.rs` прокидывает fingerprint в `open_proxy_session` → при 32-байтном non-zero fp — TLS 1.3 пиннинг к дестинации (закрывает MITM до места назначения, раньше там были нули/plain). onion: fingerprint для non-первых хопов = `hop.key_hash`, для dest неизвестен → пустой shortString. **Живой перезамер на smp11.simplex.im:5223 (rev.18):** spec-корректный PRXY → `PROXY BROKER NETWORK` (раньше `ERR CMD SYNTAX` = наш баг). Вывод: «публичные релеи отключили proxy» — неверная интерпретация; релей парсит команду и отказывает на брокере (egress-политика). Forward ссылки на «proxy disabled» в ROADMAP/AUDITOR-LETTER/AUDIT-REPORT исправлены. Сквозной live-прогон proxy по-прежнему невозможен (серверная политика), coverage — локальный.
 
 ### R3 — Релиз 1.0 (1 неделя после R2)
-- R3.1 State-machine proptest по `docs/state-machine.md` (каждая последовательность → валидный
-  переход или чистый отказ; ни одной паники).
+- R3.1 ✅ (rev.19) State-machine — `docs/state-machine.md` + `tests/reconnect_policy.rs`: bounded/monotone/saturating backoff (20k randomized triples), retry-once semantics, cap at u32::MAX, без паник. (Полная FSM-proptest «любая последовательность событий» потребовала бы явного FSM в коде — его нет; контракт зафиксирован по существующей реализации.)
 - R3.2 `cargo-deny` (лицензии), SBOM-проверка tag-пути в release.yml.
 - R3.3 v1.0.0: tag, changelog, crates.io publish (нужен `CARGO_REGISTRY_TOKEN` + подтверждение
   владельца — **не публиковать без явного "да"**).

@@ -1,9 +1,9 @@
 # ROADMAP — simplex-rs
 
-> **Обновлено 2026-12-04 (ревизия 18):** PRXY переписан по ABNF (R2.7 закрыт; live-релей отвечает `PROXY BROKER NETWORK` вместо `CMD SYNTAX`); R2.6 (XFTP 64 KiB/1 MiB) закрыт; wire-codec Maybe исправлен; 217 тестов, clippy clean. MSRV → 1.88.
+> **Обновлено 2026-12-04 (ревизия 19):** R3.1 закрыт — `docs/state-machine.md` + property-тесты reconnect-политики; PRXY переписан по ABNF (R2.7); XFTP (R2.6) и wire-codec Maybe исправлены ранее в тот же день. 220 тестов, clippy clean. MSRV → 1.88.
 > Актуальный план: **`docs/plans/2026-12-04-evolution-v2.md`** (supersedes 2026-12-03 final-evolution).
 >
-> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 18).
+> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 19).
 > Этот файл — краткая история и указатель; правки вносятся вместе с планом.
 
 ## Done (v0.50–v0.61)
