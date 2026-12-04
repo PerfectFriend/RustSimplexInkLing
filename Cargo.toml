@@ -77,7 +77,9 @@ x448 = { version = "=0.14.0-pre.12", features = ["static_secrets"] }
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 salsa20 = "0.10"
 poly1305 = "0.8"
-sha2 = "0.10"
+# default features on non-Windows pull in `asm` (sha2-asm needs NASM/ml64);
+# on Windows we build the portable implementation instead.
+sha2 = { version = "0.10", default-features = false, features = ["oid"] }
 hkdf = "0.12"
 rand = "0.10"
 hex = "0.4"
@@ -101,3 +103,6 @@ tokio-openssl = { version = "0.6.5", optional = true }
 
 [profile.release]
 opt-level = 2
+
+[target.'cfg(not(windows))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
