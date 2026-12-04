@@ -123,3 +123,25 @@ public simplex.im relays (SMP v17–v23 7/7; XFTP 1 MiB byte-exact; NTF PING→P
 - docs: readiness revision 12 — v0.99.2 published with trilingual README (a85dda5)
 
 - fix(release): keep the working tree clean for cargo publish (0c2d729)
+
+## v1.0.0
+
+- build: sync Cargo.lock with sha2 feature split (20e5825)
+- build: pure-Rust sha2 on Windows (asm requires NASM/ml64) (34172a7)
+- docs: de-version README install lines for 1.0.0; ci: add nasm for Windows sha2-asm (f557523)
+- docs: sync test count to 221 (CI docs-sync check) (004d101)
+- test(fuzz): harden fuzz smoke + experimental macOS/Windows CI job (R4.1, R4.4) (c3f4956)
+- chore(release): prepare v1.0.0 locally — NOT published (51a0a19)
+- security: remove env-gated secret dumps; CT pin compare; NTF/docs fact-pass (54a0ab1)
+- docs: fact-pass README/RELEASE-READINESS/live-log (SBOM 226, proxy + XFTP truth) (9efcd92)
+- test(reconnect): R3.1 state-machine doc + property tests for backoff policy (df0f085)
+- fix(proxy): align PRXY wire format with ABNF (hosts count + fingerprint) (747e4d4)
+- test(xftp): local stock xftp-server v7.1.0 full-cycle verification (R2.6) (fce5e67)
+- fix(wire): Maybe codec now matches spec ABNF; add property round-trip + spec golden vectors (a799a72)
+- docs: sync test count to 212 (hostile-chain tests added) (8337ee8)
+- docs: live interop 2026-12-04 (public SMP v17-v23 7/7, XFTP 1MiB byte-exact, NTF PONG); mark R1/R1.5/R2.1-R2.4 done in evolution-v2 (c71a7f3)
+- test(interop): hostile-chain cases — expired leaf and clientAuth-EKU leaf must be rejected by PinVerifier/webpki (7fbb7ad)
+- docs: Evolution Plan v2 + RELEASE-READINESS rev.15 (sb_chain fix, 210 tests, MSRV 1.88, CI green) (88b1857)
+- ci: fix red pipeline — MSRV 1.88 (deps require it), v71-probes rand-0.10 API, no-unwrap in crypto.rs, docs sync 210 (127cf7d)
+- examples: fix layout_probe for simplex_secretbox API; add tls silence probe; clippy clean (0 warnings) (fa48f9e)
+- sb-chain: simplexmq xSalsa20 = double-HSalsa20 — live-verified interop (52f2a61)
