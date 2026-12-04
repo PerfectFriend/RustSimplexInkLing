@@ -5,8 +5,14 @@ tag on push (`git tag vX.Y.Z` → GitHub Actions → crates.io publish + GitHub 
 
 ## Unreleased
 
-Work in progress toward v1.0. See `docs/RELEASE-READINESS.md` for the readiness audit and the
-remaining gates.
+(none — next is 1.0.x; 1.0.0 prepared 2026-12-04, publish gated on owner approval of tag `v1.0.0`)
+
+## 1.0.0 — 2026-12-04
+
+First stable release. Everything below was validated locally (220 tests, 0 failed; clippy clean),
+against local stock servers (smp-server, xftp-server v7.1.0) in Docker, and live against the
+public simplex.im relays (SMP v17–v23 7/7; XFTP 1 MiB byte-exact; NTF PING→PONG). See
+`docs/RELEASE-READINESS.md` rev.20 and `docs/plans/2026-12-04-evolution-v2.md` for the audit trail.
 
 ### Fixed — wire codec (found by new property tests)
 
