@@ -1,9 +1,9 @@
 # ROADMAP — simplex-rs
 
-> **Обновлено 2026-12-04 (ревизия 17):** wire-codec Maybe исправлен по ABNF (queueReqData/ntfCreds/queueMode/basicAuth) +spec-golden; XFTP 64 KiB/1 MiB byte-exact против локального стокового xftp-server v7.1.0 (R2.6 закрыт); 217 тестов, clippy clean. Ранее: sb_chain разблокирован (двойной HSalsa20). MSRV → 1.88.
+> **Обновлено 2026-12-04 (ревизия 18):** PRXY переписан по ABNF (R2.7 закрыт; live-релей отвечает `PROXY BROKER NETWORK` вместо `CMD SYNTAX`); R2.6 (XFTP 64 KiB/1 MiB) закрыт; wire-codec Maybe исправлен; 217 тестов, clippy clean. MSRV → 1.88.
 > Актуальный план: **`docs/plans/2026-12-04-evolution-v2.md`** (supersedes 2026-12-03 final-evolution).
 >
-> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 17).
+> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 18).
 > Этот файл — краткая история и указатель; правки вносятся вместе с планом.
 
 ## Done (v0.50–v0.61)
@@ -67,10 +67,7 @@
   собственного auto-reconnect-цикла (backoff живёт в синхронном `ReconnectingClient`).
 - `src/reconnect.rs` подключён (спринт W1): `Agent` обобщён над трейтом `SmpTransport`,
   `ReconnectingClient` реализует его; покрыт `tests/reconnect_e2e.rs`.
-- Публичные релеи отключили SMP proxy серверной стороне: живая попытка PRXY возвращает
-  `ERR CMD SYNTAX` (проверено 2026-11-21; попытка остаётся в `scripts/live_interop.sh`,
-  чтобы факт перепроверялся на каждом прогоне) — живая проверка proxy невозможна,
-  покрытие локальное (`tests/onion.rs`, `tests/socks5.rs`).
+- ~~Публичные релеи отключили SMP proxy~~ — **исправлено 2026-12-04**: прежнее «ERR CMD SYNTAX → proxy отключён» было эффектом нашего wire-бага (PRXY не по ABNF). После фикса (rev. 18: hosts-счётчик + обязательный `fingerprint`) живой релей smp11.simplex.im:5223 отвечает `PROXY BROKER NETWORK` — команда парсится, брокер отказывает в соединении (серверная egress-политика). Сквозной live-прогон proxy по-прежнему невозможен; покрытие локальное (`tests/onion.rs`, `tests/socks5.rs`).
 - Публичный NTF-сервер не выдаёт токены сторонним клиентам — критерий G1: локальный e2e +
   golden-векторы против Haskell-эталона.
 - Для публичных релеев keyHash = SHA-256 от DER **CA-сертификата**; local identity использует

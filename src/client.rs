@@ -364,10 +364,17 @@ impl Client {
     }
 
     /// PRXY: ask this router to open a proxied session to dest. Returns the PKEY.
-    pub fn proxy_open(&mut self, dest_host: &str, dest_port: u16) -> ClResult<BrokerMsg> {
+    /// `dest_fingerprint` — SPKI SHA-256 of the destination router (spec field; required by stock proxies).
+    /// Pass `&[]` only when the fingerprint is unknown (e.g. engine-to-engine plain mode).
+    pub fn proxy_open(&mut self, dest_host: &str, dest_port: u16, dest_fingerprint: &[u8]) -> ClResult<BrokerMsg> {
         let r = self
             .request(
-                Command::Proxy { host: dest_host.as_bytes().to_vec(), port: dest_port.to_string().into_bytes(), auth: None },
+                Command::Proxy {
+                    hosts: vec![dest_host.as_bytes().to_vec()],
+                    port: dest_port.to_string().into_bytes(),
+                    fingerprint: dest_fingerprint.to_vec(),
+                    auth: None,
+                },
                 vec![],
                 None,
             )

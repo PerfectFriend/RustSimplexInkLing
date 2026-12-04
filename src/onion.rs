@@ -115,6 +115,9 @@ pub fn onion_request_with(
     // to unwrap the nested PRES responses on the way back
     let mut next_addr = dest;
     let mut next_pub = dest_pub;
+    // destination router's TLS fingerprint is unknown to us (empty shortString);
+    // each onion hop after the first is known via fetch_hop_tls key_hash
+    let mut next_fp: Vec<u8> = Vec::new();
     let mut layers: Vec<([u8; 32], Vec<u8>, [u8; 32])> = Vec::new();
     for i in (0..hops.len()).rev() {
         let eph = x25519_keypair();
@@ -144,8 +147,9 @@ pub fn onion_request_with(
             corr_id: random_bytes(24),
             entity_id: Vec::new(),
             command: encode_command(&Command::Proxy {
-                host: next_addr.ip().to_string().into_bytes(),
+                hosts: vec![next_addr.ip().to_string().into_bytes()],
                 port: next_addr.port().to_string().into_bytes(),
+                fingerprint: next_fp.clone(),
                 auth: None,
             })
             .map_err(|e| e.to_string())?,
@@ -154,6 +158,7 @@ pub fn onion_request_with(
         wires = vec![proxy_wire, pfwd_wire];
         next_addr = hops[i].addr;
         next_pub = hops[i].server_pub;
+        next_fp = hops[i].key_hash.to_vec();
     }
 
     // the outermost block [Proxy{R2}, Pfwd{enc_0}] goes straight to R1; Proxy sets

@@ -308,7 +308,7 @@ fn server_rejects_multiple_forwarded_transmissions() {
 
     let kh = [0xCDu8; 32];
     let mut c = smp_rs::client::Client::connect_plain(proxy_addr, &kh).unwrap();
-    let pkey = c.proxy_open("127.0.0.1", dest_port).expect("PRXY");
+    let pkey = c.proxy_open("127.0.0.1", dest_port, &[0u8; 32]).expect("PRXY");
     let BrokerMsg::Pkey { session_id, cert_key, .. } = &pkey else {
         panic!("expected PKEY, got {pkey:?}")
     };

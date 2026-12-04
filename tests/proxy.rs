@@ -25,7 +25,7 @@ fn proxy_pfwd_roundtrip() {
 
     // PRXY to dest
     eprintln!("[t] proxy_open");
-    let pkey = c.proxy_open("127.0.0.1", dest_port).expect("PRXY");
+    let pkey = c.proxy_open("127.0.0.1", dest_port, &[0u8; 32]).expect("PRXY");
     let BrokerMsg::Pkey { session_id, .. } = &pkey else { panic!("expected PKEY, got {pkey:?}") };
     assert_eq!(session_id.len(), 24);
 

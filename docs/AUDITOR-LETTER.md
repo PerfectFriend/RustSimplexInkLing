@@ -48,8 +48,10 @@ XFTP over HTTP/2 :8443): handshake, PING→PONG, NEW→IDS, SUB→SOK, SEND→MS
 Живой прогон от 2026-11-22 (лог в репозитории: `docs/live/live-interop-2026-11-22.log`,
 exit 0): SMP v17…v23 — 7/7 OK; XFTP v4 полный цикл FNEW/FPUT 64KB/FGET(byte-match)/FDEL — OK;
 chunked 1 MiB (sha256-сверка) — OK; NTF v3 `PING→PONG` через библиотечный `NtfClient`
-(CA-пин) — OK; **PROXY → `ERR CMD SYNTAX`** — публичные релеи отключили proxy
-серверной стороне, это подтверждённый факт, а не «не проверено».
+(CA-пин) — OK; **PROXY → `PROXY BROKER NETWORK`** — изначальный `ERR CMD SYNTAX` оказался нашим
+wire-багом (отсутствовали hosts-счётчик и fingerprint), после фикса (rev. 18, 2026-12-04)
+релей команду парсит и отказывает на уровне брокера (egress-политика); сквозной live-прогон
+proxy остаётся невозможен — это подтверждённый факт, а не «не проверено».
 
 ## На что обратить максимум внимания
 

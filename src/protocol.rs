@@ -40,7 +40,7 @@ pub enum Command {
     /// NDEL — disable notifications (recipient-signed)
     Ndel,
     /// PRXY <host> <port> [basicAuth] — ask router to open a proxied session to another router
-    Proxy { host: Vec<u8>, port: Vec<u8>, auth: Option<Vec<u8>> },
+    Proxy { hosts: Vec<Vec<u8>>, port: Vec<u8>, fingerprint: Vec<u8>, auth: Option<Vec<u8>> },
     /// PFWD <smpVersion u16> <commandKey SPKI> <tail: enc transmission padded to 16226>
     Pfwd { version: u16, command_key: Vec<u8>, enc: Vec<u8> },
     /// RFWD <tail: enc fwdTransmission> — proxy router -> destination router
@@ -125,10 +125,19 @@ pub fn encode_command(c: &Command) -> Result<Vec<u8>, EncodeError> {
         }
         Command::Nsub => o.extend_from_slice(b"NSUB"),
         Command::Ndel => o.extend_from_slice(b"NDEL"),
-        Command::Proxy { host, port, auth } => {
+        Command::Proxy { hosts, port, fingerprint, auth } => {
+            // ABNF: proxySession = "PRXY" SP hosts port fingerprint basicAuth
+            //       hosts = length 1*host ; 1-byte count + host shortStrings
             o.extend_from_slice(b"PRXY ");
-            w_short(&mut o, host)?;
+            if hosts.is_empty() || hosts.len() > 16 {
+                return Err(EncodeError("PRXY hosts: 1..=16 required".into()));
+            }
+            o.push(hosts.len() as u8);
+            for h in hosts {
+                w_short(&mut o, h)?;
+            }
             w_short(&mut o, port)?;
+            w_short(&mut o, fingerprint)?;
             w_maybe(&mut o, auth.as_deref())?;
         }
         Command::Pfwd { version, command_key, enc } => {
@@ -387,10 +396,18 @@ pub fn parse_command(cmd: &[u8]) -> Result<Command, EncodeError> {
         b"NSUB" => Ok(Command::Nsub),
         b"NDEL" => Ok(Command::Ndel),
         b"PRXY" => {
-            let host = r.short()?;
+            let n = r.u8()? as usize;
+            if n == 0 || n > 16 {
+                return Err(EncodeError(format!("PRXY hosts count {n} out of range 1..=16")));
+            }
+            let mut hosts = Vec::with_capacity(n);
+            for _ in 0..n {
+                hosts.push(r.short()?);
+            }
             let port = r.short()?;
+            let fingerprint = r.short()?;
             let auth = read_maybe_vec(&mut r)?;
-            Ok(Command::Proxy { host, port, auth })
+            Ok(Command::Proxy { hosts, port, fingerprint, auth })
         }
         b"PFWD" => {
             let version = r.u16()?;

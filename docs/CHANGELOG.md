@@ -35,6 +35,14 @@ remaining gates.
   (FNEW→FPUT→FGET→FDEL, sha256 match) — see `docs/live/live-xftp-local-2026-12-04.log`.
   The public-relay "partial" 64 KiB result is server-side storage (`/srv/xftp` missing), not a
   client defect. Also fixed a probe panic on error payloads (`src/bin/xftp_h2_v71.rs`).
+- **PRXY wire format now matches ABNF** (`PRXY SP <u8 hosts-count> (short host)+ short port
+  short fingerprint basicAuth`) — previously the fingerprint was missing entirely and hosts had
+  no count byte. API change (pre-1.0): `Command::Proxy{hosts, port, fingerprint, auth}`;
+  `Client::proxy_open` takes `dest_fingerprint: &[u8]`; engine-side proxies to the destination
+  now TLS-1.3-pin to the supplied 32-byte fingerprint (MITM-to-destination closed).
+  Live re-probe of smp11.simplex.im:5223 with the spec-correct command returns
+  `PROXY BROKER NETWORK` (was `ERR CMD SYNTAX` = our encoder bug) — proxy is not disabled by
+  relays at the SMP layer; end-to-end proxying remains broker-policy-blocked.
 - Earlier in this cycle (tagged v0.99.4+): sb_chain double-HSalsa20 fix, hostile-chain TLS tests
   (expired leaf, clientAuth-only EKU) — see `docs/plans/2026-12-04-evolution-v2.md`.
 

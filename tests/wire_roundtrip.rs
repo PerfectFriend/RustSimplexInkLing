@@ -121,11 +121,15 @@ fn rand_command(st: &mut u64) -> Command {
         11 => Command::Nsub,
         12 => Command::Ndel,
         13 => Command::Proxy {
-            host: rb(st, 64),
+            hosts: {
+                let n = 1 + rand_len(st, 2); // 1..=3 hosts (ABNF 1*host)
+                (0..n).map(|_| rb(st, 32)).collect()
+            },
             port: {
                 let n = 2 + rand_len(st, 3);
                 rand_bytes(st, n)
             },
+            fingerprint: rb(st, 32),
             auth: opt(st, |s| rb(s, 64)),
         },
         14 => Command::Pfwd {

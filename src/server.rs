@@ -745,9 +745,10 @@ fn dispatch_cmd(
             drop(g);
             vec![resp_np!(t.corr_id.clone(), vec![], BrokerMsg::Ok)]
         }
-        Command::Proxy { host, port, .. } => {
-            let host = String::from_utf8_lossy(&host).to_string();
+        Command::Proxy { hosts, port, fingerprint, .. } => {
+            let host = hosts.first().map(|h| String::from_utf8_lossy(h).to_string()).unwrap_or_default();
             let port: u16 = String::from_utf8_lossy(&port).parse().unwrap_or(0);
+            let fp: [u8; 32] = fingerprint.as_slice().try_into().unwrap_or([0u8; 32]);
             if let Err(e) = guard_proxy_dest(&host, port, ctx.allow_local_proxy) {
                 return vec![err_np!(t.corr_id.clone(), vec![], &e)];
             }
@@ -755,8 +756,9 @@ fn dispatch_cmd(
             if lock_state(st).proxies.len() >= MAX_PROXIES {
                 return vec![err_np!(t.corr_id.clone(), vec![], "QUOTA proxies")];
             }
-            // connect to destination router as a proxy client (plain TCP for now)
-            let dest_kh = [0u8; 32]; // plain mode: no keyHash pinning between our engines
+            // connect to destination router as a proxy client (plain TCP for now;
+            // fingerprint accepted on the wire but not enforced between our engines)
+            let dest_kh = fp;
             match crate::proxy::open_proxy_session(&host, port, &dest_kh) {
                 Ok(conn) => {
                     let proxy_id = random_bytes(24);

@@ -37,7 +37,7 @@
 | `xftp` | 278 | 90% | живой FNEW/FPUT 64KB/FGET(byte-match)/FDEL + chunked 1 MiB (sha256) |
 | `ntf` | 583 | 85% | живой `PING→PONG` через библиотечный `NtfClient`; подписанные `TNEW`/`SNEW` (W2) + локальный NTF-сервер e2e |
 | `sb_chain` | 179 | 70% | только inline-юнит-тесты |
-| `proxy` | 171 | 70% | `tests/socks5.rs`, `tests/proxy.rs`; живой путь невозможен — релей отключил proxy |
+| `proxy` | 171 | 70% | `tests/socks5.rs`, `tests/proxy.rs`; живой сквозной путь невозможен — релей парсит spec-корректный PRXY, но отвечает `PROXY BROKER NETWORK` (egress-политика; бывший `CMD SYNTAX` — наш wire-баг, rev. 18) |
 | `onion` | 157 | 90% | `tests/onion.rs`: 2-хоп + 3-хоп (W3) + негативный тест hop-key |
 | `chat` | 87 | 75% | `tests/chat.rs`, `tests/chat_e2e.rs` |
 | `identity` | 64 | 85% | cert chain + fingerprint; нет проверки чужого CA |
