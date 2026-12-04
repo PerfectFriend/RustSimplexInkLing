@@ -138,7 +138,9 @@ pub fn x25519_from_secret(secret: [u8; 32]) -> X25519Keypair {
 // simplex wire data — this mismatch made every encrypted SMP block fail its tag check.
 fn simplex_xsalsa20_keystream(key: &[u8; 32], nonce: &[u8; 24], out_len: usize) -> Vec<u8> {
     let k1 = hsalsa20(key, &[0u8; 16]);
-    let subkey = hsalsa20(&k1, nonce[..16].try_into().expect("nonce prefix"));
+    let mut n16 = [0u8; 16];
+    n16.copy_from_slice(&nonce[..16]);
+    let subkey = hsalsa20(&k1, &n16);
     let mut buf = vec![0u8; out_len];
     use salsa20::cipher::{KeyIvInit, StreamCipher};
     let mut cipher = salsa20::Salsa20::new((&subkey).into(), nonce[16..].into());

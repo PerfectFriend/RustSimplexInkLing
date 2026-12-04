@@ -172,8 +172,8 @@ async fn file_cycle(
     label: &str,
 ) -> (bool, String) {
     use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
-    let snd = SigningKey::generate(&mut rand::rngs::SysRng);
-    let rcv = SigningKey::generate(&mut rand::rngs::SysRng);
+    let snd = SigningKey::generate(&mut rand::rng());
+    let rcv = SigningKey::generate(&mut rand::rng());
     let spki = |vk: &VerifyingKey| -> Vec<u8> {
         let mut v = vec![0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
         v.extend_from_slice(&vk.to_bytes());

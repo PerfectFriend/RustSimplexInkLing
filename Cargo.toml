@@ -10,7 +10,7 @@ documentation = "https://docs.rs/smp-rs"
 keywords = ["simplex", "smp", "messaging", "protocol", "e2ee"]
 # crates.io only accepts slugs from its own category list (max 5); "protocols" is not one of them.
 categories = ["network-programming", "cryptography", "encoding", "authentication", "command-line-utilities"]
-rust-version = "1.87"
+rust-version = "1.88"
 exclude = ["simplexmq/", "spec/", "docs/", "scripts/", ".github/", "tests/", "ffi-smoke/", "kotlin/"]
 
 [lib]

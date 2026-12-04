@@ -149,8 +149,8 @@ async fn main() {
     // 4. FNEW: create a file packet. Signed with sender Ed25519 key.
     use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
     use sha2::Digest;
-    let snd = SigningKey::generate(&mut rand::rngs::SysRng);
-    let rcv = SigningKey::generate(&mut rand::rngs::SysRng);
+    let snd = SigningKey::generate(&mut rand::rng());
+    let rcv = SigningKey::generate(&mut rand::rng());
     let spki = |vk: &VerifyingKey| -> Vec<u8> {
         // SPKI DER for Ed25519: 302a300506032b6570032100 || 32B key
         let mut v = vec![0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];

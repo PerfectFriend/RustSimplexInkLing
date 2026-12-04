@@ -174,19 +174,19 @@ jobs:
       - run: CHECK=1 bash scripts/sync_docs.sh
 
   msrv-plus-one:
-    name: MSRV+1 check (rust 1.88, ADR D7)
+    name: MSRV+1 check (rust 1.89, ADR D7)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89
+      - run: cargo test --locked
+
+  msrv:
+    name: MSRV check (rust-version = 1.88)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.88
-      - run: cargo test --locked
-
-  msrv:
-    name: MSRV check (rust-version = 1.87)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.87
       - name: cargo check on MSRV
         run: cargo check --locked
 

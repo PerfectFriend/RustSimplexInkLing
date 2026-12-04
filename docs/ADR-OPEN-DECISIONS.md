@@ -61,7 +61,7 @@ raw Finished verify_data (нужен TlsBackend на openssl-sys).
 - responsible-disclosure в SECURITY.md (контакт/ SLA);
 - `cargo-deny`/`machete` в CI (лицензии/лишние зависимости);
 - SHA-pinning для GitHub Actions в release.yml; `env:` вместо `${{ inputs.* }}`;
-- MSRV+1 job (сейчас только 1.87).
+- MSRV+1 job: 1.89 (MSRV = 1.88, ADR D7; бамп с 1.87 — deps требуют rustc 1.88: rcgen 0.14.10, sha2 0.11.3, time 0.3.55).
 **Нужно:** принять всё / частично / нет.
 
 ## Что я могу сделать без решения
