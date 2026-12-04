@@ -1,10 +1,11 @@
 # ROADMAP — simplex-rs
 
-> Сводная готовность к релизу на конец спринта: **`docs/RELEASE-READINESS.md` §0**
-> (LOC-взвешенно ~88% для v1.0; блокеры — внешний аудит, publish-путь, FFI-smoke в CI).
+> **Обновлено 2026-12-04 (ревизия 15):** sb_chain разблокирован (двойной HSalsa20 —
+> simplexmq xSalsa20, не libsodium); живой прогон против `simplexchat/smp-server:latest` зелёный
+> (PING→…→DEL, тело расшифровано). MSRV → 1.88; 210 тестов; CI починен (был красным на 4 джобах).
+> Актуальный план: **`docs/plans/2026-12-04-evolution-v2.md`** (supersedes 2026-12-03 final-evolution).
 >
-> Актуальный бэклог и оценки готовности: **`docs/plans/2026-11-21_v1-evolution-plan.md`**
-> (8 волн, 32 задачи) и **`docs/RELEASE-READINESS.md`** (аудит, ревизия 9).
+> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 15).
 > Этот файл — краткая история и указатель; правки вносятся вместе с планом.
 
 ## Done (v0.50–v0.61)
