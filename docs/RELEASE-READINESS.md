@@ -66,7 +66,7 @@ agent-mode CLI и auto-reconnect у async-клиента — они внутри
 | `async_client` | 303 | 35% | **78%** | W4-4.1 настоящий tokio-клиент (был sync-фейс в worker thread) |
 | Packaging / crates.io | — | 88% | **100%** | v0.99.2: crates.io + docs.rs + GitHub Release + трёхязычный README в пакете (sha256 пакета совпадает с checksum реестра) | **v0.99.1 опубликован на crates.io** (2026-11-23, checksum `4ea568a9…`, 227280 B); тег `v0.99.1` + GitHub Release; `CARGO_REGISTRY_TOKEN` в GitHub Secrets для CI |
 | CI matrix | — | 90% | **92%** | добавлены джобы `probe-isolation` (G9) и `ffi-smoke` (G10) |
-| Release pipeline | — | 75% | **82%** | SBOM (CycloneDX 1.5, 219 компонент) + attestation provenance |
+| Release pipeline | — | 75% | **82%** | SBOM (CycloneDX 1.5, 226 components, `scripts/sbom.py` — verified generating 2026-12-04) + attestation provenance |
 | Docs | — | 75% | **87%** | `AUDIT-REPORT.md` перегенерирован (ревизия 9), письмо аудитору обновлено, план закрытия добавлен, readiness — ревизия 10 |
 
 **Что это означает по существу.** Протокольное ядро (wire/crypto/protocol/transport/XFTP/NTF) —
@@ -81,7 +81,7 @@ byte-exact, NTF PONG, proxy отклюлён релеем — подтвержд
 Kotlin→uniffi→JNA→cdylib→Rust smoke-тест, CI-джобы `probe-isolation` и `ffi-smoke`,
 SBOM + provenance в релиз-пайплайне, перегенерированный аудит-отчёт и письмо аудитору.
 Финальный гейт: 148/0 (default), 150/0 (`v71-probes`), clippy 0/0, `cargo package` OK,
-`cargo audit` — 4 известных advisory в allowlist, FFI smoke OK, SBOM 219 компонент.
+`cargo audit` — 4 известных advisory в allowlist, FFI smoke OK, SBOM 226 components.
 
 ### Гейты плана эволюции (G1–G12)
 
@@ -163,7 +163,7 @@ end-to-end.
 | XFTP v4 | **90%** | live `PING→PONG`, `FNEW→SIDS`, `FPUT 64KB→OK`, `FGET` decrypt byte-match, `FDEL→OK` on `xftp1.simplex.im:443` (re-run this audit) |
 | E2E PQDR ratchet | **80%** | init/encrypt/decrypt/rotate/skipped-key limits; `Agent::e2e` default-on, fail-closed; 18 ratchet tests + RFC5869 vector |
 | NTF (notifications) | **85%** | live `PING→PONG` through the **library `NtfClient`** (CA-pinned, re-run this audit); **signed `TNEW`/`SNEW` implemented** (W2: Ed25519 authorisation, `sigNoEntity`) + a local NTF server e2e (`tests/ntf_server_e2e.rs`) | the public NTF server issues no tokens to third-party clients — G1 is closed locally (e2e + wire vectors), not against the public server |
-| Onion routing over SMP proxy | **90%** | `tests/onion.rs`: 2-hop round-trip through nested PROXY/PFWD (SEND + ACK, body decrypted byte-exact) + wrong-hop-key negative test; **3-hop chain** (`Client::onion_send`, W3) reuses the caller's connection as the first hop and verifies the hop key | no live test: the public relay refuses PRXY with `ERR CMD SYNTAX` (re-verified live 2026-11-21) |
+| Onion routing over SMP proxy | **90%** | `tests/onion.rs`: 2-hop round-trip through nested PROXY/PFWD (SEND + ACK, body decrypted byte-exact) + wrong-hop-key negative test; **3-hop chain** (`Client::onion_send`, W3) reuses the caller's connection as the first hop and verifies the hop key | no live test: the public relay parses the spec-correct PRXY but answers `PROXY BROKER NETWORK` (rev.18; the earlier `ERR CMD SYNTAX` was our wire bug, rev.18) — egress policy, end-to-end impossible |
 | Reconnect / resilience | **75%** | `ReconnectingClient` is wired into `Agent<SmpTransport=ReconnectingClient>` (W1) and covered by `tests/reconnect_e2e.rs`: transparent reconnect after a server restart + failure when the server never returns | the backoff schedule is not yet observable from a test (W4-Task 4.2); no live reconnect against a public relay |
 | Client UX / apps | **25%** | FFI façade only (55% as a façade, but no binding generator, no Kotlin consumer, no test); no desktop/mobile UI in this repo |
 | Packaging & release ops | **88%** | crates.io metadata + `cargo package` verified (55 files, 118.1 KiB compressed), CI matrix (default / v71-probes / ffi / no-default-features / strict / audit / fuzz / package dry-run) with no swallowed failures, **release pipeline** (`.github/workflows/release.yml`: tag → verify version against `Cargo.toml` → tests + clippy + package → changelog from `git log` → crates.io publish + GitHub release), `docs/CHANGELOG.md`; the publish step still needs a `CARGO_REGISTRY_TOKEN` secret and a first real tag to exercise |
@@ -224,8 +224,8 @@ previous revision. The proof column names the command or file that establishes t
 | `xftp` (file transfer) | 305 | **90%** | live: `FNEW→SIDS, FPUT 64KB→OK, FGET 81936B (decrypt match), FDEL→OK` against `xftp1.simplex.im` (CA-pinned); **live chunked 1 MiB round-trip, byte-exact + sha256 match** (W3) | the library path is probe-driven; `upload_file_stream` is covered by `tests/xftp_stream.rs` (W3) |
 | `ntf` (notifications) | 584 | **85%** | live `PING→PONG` through the **library** `NtfClient` against `ntf2.simplex.im` (CA-pinned); **signed `TNEW`/`SNEW`** (W2) + local NTF-server e2e | the public NTF server issues no tokens to third-party clients — G1 is closed locally, not against the public server |
 | `sb_chain` (block chain) | 216 | **70%** | 5 inline unit tests; used by `server.rs` + `client.rs` for strict block encryption | no integration test file of its own |
-| `proxy` (SMP proxy) | 172 | **70%** | wired into the server dispatcher (`Proxy`/`Pfwd`/`Rfwd` arms); `tests/socks5.rs`, `tests/proxy.rs` | **no live proxy path**: the harness now attempts PRXY on every run and the public relay refuses it with `ERR CMD SYNTAX` (verified live 2026-11-21) — proxy stays covered locally |
-| `onion` (Tor onion requests) | 172 | **90%** | `tests/onion.rs`: **2-hop round-trip through nested PROXY/PFWD layers** — SEND + ACK through R1→R2→dest, MSG body decrypted byte-exact, plus a wrong-hop-key negative test; **3-hop chain + `Client::onion_send`** (W3) | no live test: the public relay refuses PRXY with `ERR CMD SYNTAX` (re-verified live 2026-11-21) |
+| `proxy` (SMP proxy) | 172 | **70%** | wired into the server dispatcher (`Proxy`/`Pfwd`/`Rfwd` arms); `tests/socks5.rs`, `tests/proxy.rs` | **no live proxy path**: relay parses spec-correct PRXY, answers `PROXY BROKER NETWORK` (rev.18; former `ERR CMD SYNTAX` was our wire bug) — proxy stays covered locally |
+| `onion` (Tor onion requests) | 172 | **90%** | `tests/onion.rs`: **2-hop round-trip through nested PROXY/PFWD layers** — SEND + ACK through R1→R2→dest, MSG body decrypted byte-exact, plus a wrong-hop-key negative test; **3-hop chain + `Client::onion_send`** (W3) | no live test: the public relay parses the spec-correct PRXY but answers `PROXY BROKER NETWORK` (rev.18; the earlier `ERR CMD SYNTAX` was our wire bug, rev.18) — egress policy, end-to-end impossible |
 | `chat` (chat message layer) | 109 | **75%** | `tests/chat.rs` + `tests/chat_e2e.rs` | thin wrapper over `agent`; no real SimpleX client interop |
 | `identity` (router identity/certs) | 82 | **85%** | used by `server.rs` + `transport.rs` for the cert chain and fingerprint | no chain-validation test against a foreign CA |
 | `ffi` (Android/uniffi facade) | 65 | **55%** | compiles under `--features ffi`; 7 public functions, opaque handles, no `std::env` | **no binding generator, no Kotlin consumer, no test** — the Paranoid Android app cannot use it yet |

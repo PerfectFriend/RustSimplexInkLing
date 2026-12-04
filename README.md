@@ -101,16 +101,16 @@ cargo publish --dry-run       # OK
 | PQDR KAT | сверено с SUPERCOP-векторами `supercop-20201130` |
 | X448 | golden-вектор сверен с OpenSSL (`python cryptography`) — байт-в-байт |
 | FFI | Kotlin → uniffi → JNA → cdylib → Rust: smoke проходит (`FFI SMOKE: OK`) |
-| SBOM | CycloneDX 1.5, 219 компонент |
+| SBOM | CycloneDX 1.5, 226 components |
 
 ### Live-интероп (против публичной инфраструктуры)
 
 | Цель | Результат |
 |---|---|
 | `smp11.simplex.im:5223` (SMP v17–v23) | полный цикл `PING→PONG, NEW→IDS, SUB→SOK, SEND→MSG(decrypt), ACK→OK, DEL→OK` — 7/7 версий |
-| `xftp1.simplex.im:443` (XFTP v4) | `FNEW→SIDS, FPUT 64 KB→OK, FGET→FILE (byte-exact), FDEL→OK`; chunked 1 MiB — sha256 совпал |
+| `xftp1.simplex.im:443` (XFTP v4) | 1 MiB чанками `FPUT→FGET` byte-exact (sha256) — OK (2026-12-04); одиночный 64 KiB FPUT — `ERR FILE_IO` (сторона релея, хранилище); полный цикл 64 KiB и 1 MiB byte-exact против локального стокового `xftp-server` v7.1.0 (`docs/live/live-xftp-local-2026-12-04.log`) |
 | `ntf2.simplex.im:443` (NTF v3, ALPN `ntf/1`) | handshake принят, `PING→PONG` через библиотечный `NtfClient`; пининг CA подтверждён отрицательным контролем |
-| SMP proxy | публичные релеи отключили proxy серверной стороной: живая попытка → `ERR CMD SYNTAX` (подтверждённый факт, лог: `docs/live/live-interop-2026-11-22.log`) |
+| SMP proxy | спека-корректный `PRXY` (rev.18) → `PROXY BROKER NETWORK` (брокер отказывает в соединении, egress-политика; прежний `ERR CMD SYNTAX` был нашим wire-багом). Сквозной live-прогон proxy невозможен; покрытие локальное (`tests/onion.rs`, `tests/socks5.rs`) |
 
 ### Релиз
 
@@ -208,16 +208,16 @@ cargo publish --dry-run       # OK
 | PQDR KAT | checked against the SUPERCOP `supercop-20201130` vectors |
 | X448 | golden vector checked against OpenSSL (`python cryptography`) — byte-exact |
 | FFI | Kotlin → uniffi → JNA → cdylib → Rust smoke passes (`FFI SMOKE: OK`) |
-| SBOM | CycloneDX 1.5, 219 components |
+| SBOM | CycloneDX 1.5, 226 components |
 
 ### Live interoperability (public infrastructure)
 
 | Target | Result |
 |---|---|
 | `smp11.simplex.im:5223` (SMP v17–v23) | full cycle `PING→PONG, NEW→IDS, SUB→SOK, SEND→MSG(decrypt), ACK→OK, DEL→OK` — 7/7 versions |
-| `xftp1.simplex.im:443` (XFTP v4) | `FNEW→SIDS, FPUT 64 KB→OK, FGET→FILE (byte-exact), FDEL→OK`; chunked 1 MiB sha256 matched |
+| `xftp1.simplex.im:443` (XFTP v4) | 1 MiB chunked `FPUT→FGET` byte-exact (sha256) — OK (2026-12-04); single-shot 64 KiB FPUT → `ERR FILE_IO` (relay-side storage); full 64 KiB and 1 MiB cycles byte-exact vs local stock `xftp-server` v7.1.0 (`docs/live/live-xftp-local-2026-12-04.log`) |
 | `ntf2.simplex.im:443` (NTF v3, ALPN `ntf/1`) | handshake accepted, `PING→PONG` via the library `NtfClient`; CA pinning confirmed by a negative control |
-| SMP proxy | public relays disabled proxy server-side: live attempt → `ERR CMD SYNTAX` (recorded fact, log: `docs/live/live-interop-2026-11-22.log`) |
+| SMP proxy | spec-correct `PRXY` (rev.18) → `PROXY BROKER NETWORK` (broker refuses the connection; egress policy; the earlier `ERR CMD SYNTAX` was our wire bug). End-to-end live proxy not possible; coverage is local (`tests/onion.rs`, `tests/socks5.rs`) |
 
 ### Release
 
@@ -302,7 +302,7 @@ smp-rs = "0.99.4"
 ### Verificación
 
 ```bash
-cargo test                    # 209 pruebas, 0 fallos
+cargo test                    # 220 pruebas, 0 fallos
 cargo clippy --all-targets    # 0 avisos
 cargo audit                   # 0 avisos no permitidos (4 conocidos, en la lista blanca)
 cargo publish --dry-run       # OK
@@ -310,22 +310,22 @@ cargo publish --dry-run       # OK
 
 | Comprobación | Resultado |
 |---|---|
-| Pruebas unitarias + de integración | **209 correctas / 0 fallidas** |
+| Pruebas unitarias + de integración | **220 correctas / 0 fallidas** |
 | clippy (`--all-targets`, ambas configuraciones de features) | **0 avisos** |
 | `cargo audit` | 0 avisos nuevos; 4 conocidos (RUSTSEC-2023-0037, -2024-0436, -2025-0141, -2026-0374) en lista blanca |
 | KAT de PQDR | contrastado con los vectores SUPERCOP `supercop-20201130` |
 | X448 | vector dorado contrastado con OpenSSL (`python cryptography`) — byte a byte |
 | FFI | Kotlin → uniffi → JNA → cdylib → Rust: el smoke pasa (`FFI SMOKE: OK`) |
-| SBOM | CycloneDX 1.5, 219 componentes |
+| SBOM | CycloneDX 1.5, 226 components |
 
 ### Interoperabilidad real (infraestructura pública)
 
 | Objetivo | Resultado |
 |---|---|
 | `smp11.simplex.im:5223` (SMP v17–v23) | ciclo completo `PING→PONG, NEW→IDS, SUB→SOK, SEND→MSG(descifrado), ACK→OK, DEL→OK` — 7/7 versiones |
-| `xftp1.simplex.im:443` (XFTP v4) | `FNEW→SIDS, FPUT 64 KB→OK, FGET→FILE (byte-exacto), FDEL→OK`; 1 MiB por bloques con sha256 coincidente |
+| `xftp1.simplex.im:443` (XFTP v4) | 1 MiB por bloques `FPUT→FGET` byte-exacto (sha256) — OK (2026-12-04); FPUT único de 64 KiB → `ERR FILE_IO` (almacenamiento del relé); ciclo completo de 64 KiB y 1 MiB byte-exact contra `xftp-server` v7.1.0 local (`docs/live/live-xftp-local-2026-12-04.log`) |
 | `ntf2.simplex.im:443` (NTF v3, ALPN `ntf/1`) | handshake aceptado, `PING→PONG` con el `NtfClient` de la biblioteca; pinning CA confirmado con un control negativo |
-| Proxy SMP | los relés públicos desactivaron el proxy del lado del servidor: intento real → `ERR CMD SYNTAX` (hecho registrado, log: `docs/live/live-interop-2026-11-22.log`) |
+| Proxy SMP | `PRXY` conforme a la especificación (rev.18) → `PROXY BROKER NETWORK` (el broker rechaza la conexión por política de salida; el anterior `ERR CMD SYNTAX` era un bug nuestro). Sin proxy live de extremo a extremo; la cobertura es local (`tests/onion.rs`, `tests/socks5.rs`) |
 
 ### Publicación
 

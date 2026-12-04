@@ -23,3 +23,12 @@ Notes:
   the byte-exact 1MiB chunked round-trip (FPUT->FGET->sha256 match) passed.
 - smp-re-test docker image (simplexchat/smp-server:latest, 127.0.0.1:5223): full local SMP round-trip
   OK 2026-12-04 (PING/NEW/SUB/SEND/MSG/ACK/DEL, body decrypted).
+
+--- Correction (rev.18, same day) ---
+'proxy attempt: PRXY probe -> CMD SYNTAX' above was OUR wire bug, not a relay policy:
+Command::Proxy lacked the hosts count byte and the mandatory fingerprint (ABNF:
+PRXY SP <u8 n> (short host)+ short port short fingerprint basicAuth).
+After the fix, the same probe against smp11.simplex.im:5223 returns PROXY BROKER NETWORK
+(relay parses the command; broker refuses the upstream connection — egress policy).
+The correct conclusion: proxy is NOT disabled at the SMP layer; end-to-end proxying is
+blocked by broker policy. See RELEASE-READINESS rev.18 and docs/plans/2026-12-04-evolution-v2.md.

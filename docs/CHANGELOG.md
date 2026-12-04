@@ -31,6 +31,9 @@ remaining gates.
   `ids_wire_layout_matches_abnf`.
   220 tests total, 0 failed; clippy clean.
 - `#[derive(PartialEq)]` on `Command` and `BrokerMsg` (required by round-trip assertions).
+- Docs fact-pass (rev.19): README (RU/EN/ES) no longer claims relay-disabled proxy /
+  public-relay 64 KiB FPUT success — both were our bugs/relay-side storage, now documented
+  accurately; SBOM count 219→226; ES test count 209→220; live-interop log got a dated correction.
 - `docs/state-machine.md` + `tests/reconnect_policy.rs`: the connection lifecycle is now
   documented (dial → TLS → SMP handshake → session, retry-once policy with bounded backoff,
   fail-closed session-id binding, resubscribe-on-reconnect) and property-tested
