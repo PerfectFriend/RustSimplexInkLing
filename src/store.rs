@@ -682,3 +682,59 @@ where
     f(&mut st);
     save_with_key(path, &st, key)
 }
+
+/// Operational backup: copy a live store to `dst` under the store lock.
+///
+/// Fails with `WouldBlock` if another process (e.g. a running `smp-server`)
+/// holds the lock, unless `allow_locked` is set (then the copy may tear —
+/// only for forensic capture, never for a restorable backup).
+/// Returns the number of bytes written. `dst` is created 0600.
+pub fn backup_store(src: &Path, dst: &Path, allow_locked: bool) -> std::io::Result<u64> {
+    let _lock = if allow_locked {
+        None
+    } else {
+        match try_lock_store(src)? {
+            Some(l) => Some(l),
+            None => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    format!(
+                        "store {} is locked by a running server (or another process); \
+                         stop it first, or pass --unsafe-without-lock to copy anyway",
+                        src.display()
+                    ),
+                ))
+            }
+        }
+    };
+    let bytes = std::fs::read(src)?;
+    write_store_bytes(dst, &bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(bytes.len() as u64)
+}
+
+/// Restore a backup into `dst`.
+///
+/// The candidate is fully decrypted and parsed BEFORE `dst` is touched — a
+/// corrupt or wrong-key backup never clobbers a good store. Refuses to
+/// overwrite an existing `dst` unless `force`. `dst` is created 0600.
+pub fn restore_store(src: &Path, dst: &Path, key: Option<[u8; 32]>, force: bool) -> Result<(), String> {
+    if dst.exists() && !force {
+        return Err(format!("{} exists (use --force to overwrite)", dst.display()));
+    }
+    // Fail-closed validation: must decrypt (when keyed) and parse as a store of this build.
+    load_with_key(src, key)
+        .ok_or_else(|| "source is not a valid store for this key/build".to_string())?;
+    let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
+    write_store_bytes(dst, &bytes).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
