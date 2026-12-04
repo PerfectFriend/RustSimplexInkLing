@@ -8,12 +8,10 @@
 //!   - CbNonce = 24 raw bytes. cbNonce(msgId) = msgId zero-padded right to 24.
 //!   - KeyHash = SHA-256 (32B), base64url in string form.
 
-use aead::{Aead, KeyInit};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use sha2::{Digest, Sha256, Sha512};
 pub use x25519_dalek::PublicKey as XPublic;
 use x25519_dalek::StaticSecret;
-use crypto_secretbox::{Nonce, XSalsa20Poly1305};
 
 use crate::encoding::{w_short, EncodeError, Reader};
 
@@ -129,10 +127,61 @@ pub fn x25519_from_secret(secret: [u8; 32]) -> X25519Keypair {
     X25519Keypair { secret, public }
 }
 
-// ---------- NaCl crypto_box == HSalsa20(shared, 0^16) then XSalsa20-Poly1305 ----------
-/// Derive the symmetric key exactly like NaCl crypto_box_beforenm: HSalsa20(shared, 0^16).
-fn box_key(shared: &[u8; 32]) -> [u8; 32] {
-    hsalsa20(shared, &[0u8; 16])
+// ---------- simplexmq XSalsa20 (double-HSalsa20 construction) ----------
+// The reference Haskell implementation (Crypto.Cipher.XSalsa via
+// Crypto.Cipher.Salsa.initialize+derive, called as XSalsa.initialize(key, 0^16 || n[0:8])
+// followed by XSalsa.derive(n[8:24])) computes:
+//   subkey = HSalsa20(HSalsa20(key, 0^16), nonce[0:16])
+//   stream = Salsa20(subkey, nonce = nonce[16:24], counter = 0)
+// This is NOT libsodium's crypto_secretbox (which does a single HSalsa20 with
+// nonce[0:16] directly on the key). Using XSalsa20Poly1305 as-is can NOT decrypt
+// simplex wire data — this mismatch made every encrypted SMP block fail its tag check.
+fn simplex_xsalsa20_keystream(key: &[u8; 32], nonce: &[u8; 24], out_len: usize) -> Vec<u8> {
+    let k1 = hsalsa20(key, &[0u8; 16]);
+    let subkey = hsalsa20(&k1, nonce[..16].try_into().expect("nonce prefix"));
+    let mut buf = vec![0u8; out_len];
+    use salsa20::cipher::{KeyIvInit, StreamCipher};
+    let mut cipher = salsa20::Salsa20::new((&subkey).into(), nonce[16..].into());
+    cipher.apply_keystream(&mut buf);
+    buf
+}
+
+fn poly1305_tag(key: &[u8], msg: &[u8]) -> [u8; 16] {
+    use poly1305::universal_hash::KeyInit as _;
+    use poly1305::Poly1305;
+    let mut blk = [0u8; 32];
+    blk.copy_from_slice(&key[..32]);
+    Poly1305::new((&blk).into()).compute_unpadded(msg).into()
+}
+
+/// simplexmq-compatible secretbox: NaCl layout (tag || ciphertext), key used directly
+/// (NO HSalsa beforenm — simplexmq's cryptoBox passes the DH secret straight into xSalsa20).
+pub fn simplex_secretbox_seal(key: &[u8; 32], nonce: &[u8; 24], msg: &[u8]) -> Vec<u8> {
+    let stream = simplex_xsalsa20_keystream(key, nonce, 32 + msg.len());
+    let ct: Vec<u8> = msg.iter().zip(&stream[32..]).map(|(m, k)| m ^ k).collect();
+    let tag = poly1305_tag(&stream[..32], &ct);
+    let mut out = Vec::with_capacity(16 + ct.len());
+    out.extend_from_slice(&tag);
+    out.extend_from_slice(&ct);
+    out
+}
+
+/// simplexmq-compatible secretbox decrypt. Returns plaintext on valid tag.
+pub fn simplex_secretbox_open(key: &[u8; 32], nonce: &[u8; 24], nacl: &[u8]) -> Option<Vec<u8>> {
+    if nacl.len() < 16 {
+        return None;
+    }
+    let (tag, ct) = nacl.split_at(16);
+    let stream = simplex_xsalsa20_keystream(key, nonce, 32 + ct.len());
+    let expected = poly1305_tag(&stream[..32], ct);
+    let mut diff = 0u8;
+    for (a, b) in tag.iter().zip(expected.iter()) {
+        diff |= a ^ b;
+    }
+    if diff != 0 {
+        return None;
+    }
+    Some(ct.iter().zip(&stream[32..]).map(|(c, k)| c ^ k).collect())
 }
 
 /// HSalsa20 (NaCl): Salsa20 core with key, 16-byte nonce, no feedforward, output words 0,5,10,15,6,7,8,9.
@@ -177,19 +226,10 @@ pub fn secretbox_encrypt(
     nonce24: &[u8; 24],
     plaintext: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let k = box_key(key);
-    let cipher = XSalsa20Poly1305::new(&k.into());
-    cipher
-        .encrypt(Nonce::from_slice(nonce24), plaintext)
-        .map_err(|e| format!("secretbox encrypt failed: {e}"))
+    Ok(simplex_secretbox_seal(key, nonce24, plaintext))
 }
 pub fn secretbox_decrypt(key: &[u8; 32], nonce24: &[u8; 24], nacl: &[u8]) -> Option<Vec<u8>> {
-    if nacl.len() < 16 {
-        return None;
-    }
-    let k = box_key(key);
-    let cipher = XSalsa20Poly1305::new(&k.into());
-    cipher.decrypt(Nonce::from_slice(nonce24), nacl).ok()
+    simplex_secretbox_open(key, nonce24, nacl)
 }
 
 /// cbNonce: take up to 24 bytes, right-pad with zeros to 24.
@@ -209,17 +249,10 @@ pub fn raw_secretbox_encrypt(
     nonce24: &[u8; 24],
     plaintext: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let cipher = XSalsa20Poly1305::new(key.into());
-    cipher
-        .encrypt(Nonce::from_slice(nonce24), plaintext)
-        .map_err(|e| format!("raw secretbox encrypt failed: {e}"))
+    Ok(simplex_secretbox_seal(key, nonce24, plaintext))
 }
 pub fn raw_secretbox_decrypt(key: &[u8; 32], nonce24: &[u8; 24], nacl: &[u8]) -> Option<Vec<u8>> {
-    if nacl.len() < 16 {
-        return None;
-    }
-    let cipher = XSalsa20Poly1305::new(key.into());
-    cipher.decrypt(Nonce::from_slice(nonce24), nacl).ok()
+    simplex_secretbox_open(key, nonce24, nacl)
 }
 
 // ---------- hashes ----------
@@ -264,4 +297,46 @@ pub fn random_bytes(n: usize) -> Vec<u8> {
     let mut v = vec![0u8; n];
     rand::rng().fill_bytes(&mut v);
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// simplexmq double-HSalsa20 XSalsa20 golden vector.
+    /// Computed with an independent implementation (Python: salsa20/hsalsa20/poly1305 by hand),
+    /// cross-checked against the live smp-server (2026-12-04): the server's block tag verifies
+    /// only with the double-hsalsa construction, never with libsodium's crypto_secretbox.
+    /// libsodium semantics (single HSalsa20) MUST NOT pass this test either.
+    #[test]
+    fn simplex_secretbox_kat() {
+        let key = [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+                   16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+        let nonce = [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+                     16, 17, 18, 19, 20, 21, 22, 23];
+        let msg = b"simplex KAT \x00\x01\x02";
+        let expected_hex = "ab504a513afe650d70c75b4eb77613b418e7b1c0ac7bc863a15e5b469fc58b";
+        let ct = simplex_secretbox_seal(&key, &nonce, msg);
+        assert_eq!(ct.iter().map(|b| format!("{b:02x}")).collect::<String>(), expected_hex);
+        let pt = simplex_secretbox_open(&key, &nonce, &ct).expect("tag must verify");
+        assert_eq!(pt, msg);
+        // libsodium-style single-hsalsa must NOT verify against this construction
+        let wrong = xsalsa20poly1305_would_use_single_hsalsa(&key, &nonce, msg);
+        assert_ne!(wrong, ct);
+    }
+
+    fn xsalsa20poly1305_would_use_single_hsalsa(key: &[u8; 32], nonce: &[u8; 24], msg: &[u8]) -> Vec<u8> {
+        // single-hsalsa stream: HSalsa20(key, nonce[:16]) then Salsa20(sub, nonce[16:24])
+        let sub = hsalsa20(key, nonce[..16].try_into().unwrap());
+        let mut buf = vec![0u8; 32 + msg.len()];
+        {
+            use salsa20::cipher::{KeyIvInit, StreamCipher};
+            let mut c = salsa20::Salsa20::new((&sub).into(), nonce[16..].into());
+            c.apply_keystream(&mut buf);
+        }
+        let tag = poly1305_tag(&buf[..32], &msg.iter().zip(&buf[32..]).map(|(m, k)| m ^ k).collect::<Vec<u8>>());
+        let mut out = tag.to_vec();
+        out.extend(msg.iter().zip(&buf[32..]).map(|(m, k)| m ^ k));
+        out
+    }
 }

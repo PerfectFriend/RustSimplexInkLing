@@ -64,33 +64,76 @@ pub fn parse_server_hello(block: &[u8]) -> Result<(u16, u16, Vec<u8>), EncodeErr
 }
 
 /// (min, max, sessionId, authPubKey SPKI DER if Just).
+///
+/// Stock `smp-server` v15..v23 server-hello layout (verified against simplexmq
+/// stable `SMPServerHandshake` + live capture):
+///   min:u16 max:u16, sessionId = short (u8 len + bytes),
+///   CertChainPubKey          -- only if max>=7 (smpEncode of the tuple element, no tag):
+///     count:u8, count x (u16 len + cert DER), then u16 len + signedObject DER
+///     (signedObject wraps an X25519 SPKI; the raw 32-byte pubkey is extracted by OID 1.3.101.110 and re-wrapped as SPKI DER),
+///   serverInfo               -- only if max>=21: '0' | '1' + Large(u16 len + JSON bytes); ignored by us.
 pub type ServerHelloKey = (u16, u16, Vec<u8>, Option<Vec<u8>>);
 pub fn parse_server_hello_key(block: &[u8]) -> Result<ServerHelloKey, EncodeError> {
     let c = unpad(block)?;
-    // Stock SMP blocks carry a 2-byte big-endian content length in front of the
-    // payload (total block stays BLOCK_SIZE). Skip it when present.
-    let c: &[u8] = if c.len() >= 4 && u16::from_be_bytes([c[0], c[1]]) as usize == c.len() - 2 {
-        &c[2..]
-    } else {
-        &c[..]
-    };
-    // Two live layouts: legacy = u16-len short sid + Maybe tag 0x00/0x01/'0'/'1';
-    // stock v23 (observed on official smp-server) = u8 sidlen + tag 0x02 + u16 spki.
-    let parse = |c: &[u8], len8: bool| -> Option<ServerHelloKey> {
-        let mut r = Reader::new(c);
-        let min = r.u16().ok()?;
-        let max = r.u16().ok()?;
-        let sid = if len8 { let n = r.u8().ok()? as usize; r.take(n).ok()?.to_vec() } else { r.short().ok()? };
-        let tag = r.u8().ok()?;
-        let auth = match tag {
-            0x00 | b'0' => None,
-            0x01 | b'1' | 0x02 => Some(r.short().ok()?),
-            _ => return None,
-        };
-        Some((min, max, sid, auth))
-    };
-    parse(c, false).or_else(|| parse(c, true))
-        .ok_or_else(|| EncodeError("bad server hello layout".into()))
+    let mut r = Reader::new(&c);
+    let min = r.u16()?;
+    let max = r.u16()?;
+    let sid = r.short().map_err(|e| EncodeError(format!("server hello sid: {e}")))?;
+    let mut auth: Option<Vec<u8>> = None;
+    if r.remaining() > 0 && (r.peek_u8() == Ok(b'0') || r.peek_u8() == Ok(b'1')) {
+        // Legacy (our pre-v1 plain engine / v6-style) hello: Maybe authPubKey,
+        // '0' = Nothing, '1' + short(SPKI DER) = Just. Distinct from the stock
+        // layout because stock chain-count bytes are 1..=8, never 0x30/0x31.
+        let tag = r.u8()?;
+        if tag == b'1' {
+            let spki = r.short()?;
+            if spki.len() != 44 {
+                return Err(EncodeError("legacy hello: bad authPubKey SPKI length".into()));
+            }
+            auth = Some(spki);
+        }
+    } else if r.remaining() > 0 {
+        let count = r.u8()? as usize;
+        if count == 0 || count > 8 {
+            return Err(EncodeError(format!("server hello: suspicious cert chain count {count}")));
+        }
+        for _ in 0..count {
+            let clen = r.u16()? as usize;
+            if clen == 0 || clen > 16384 {
+                return Err(EncodeError("server hello: bad cert length".into()));
+            }
+            let _ = r.take(clen)?; // we don't need the certs themselves
+        }
+        let slen = r.u16()? as usize;
+        let so = r.take(slen)?.to_vec();
+        auth = Some(extract_x25519_spki(&so).ok_or_else(|| EncodeError("server hello: X25519 SPKI not found in signed object".into()))?);
+    }
+    if max >= 21 {
+        // serverInfo: '0' or '1' + Large(u16 len + bytes) — consume and ignore.
+        match r.u8() {
+            Ok(b'0') => {}
+            Ok(b'1') => { let n = r.u16()? as usize; let _ = r.take(n)?; }
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+    Ok((min, max, sid, auth))
+}
+
+/// Find the X25519 SubjectPublicKeyInfo inside an X.509 SignedObject DER blob and
+/// return it re-wrapped as a standard SPKI DER (like our `spki_x25519`).
+/// X25519 OID is 1.3.101.110 = 06 03 2b 65 6e; the SPKI BIT STRING header is 03 21 00.
+fn extract_x25519_spki(der: &[u8]) -> Option<Vec<u8>> {
+    const SPKI_OID: &[u8] = &[0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00];
+    let pos = der.windows(SPKI_OID.len()).position(|w| w == SPKI_OID)?;
+    let key_start = pos + SPKI_OID.len();
+    if key_start + 32 > der.len() {
+        return None;
+    }
+    let mut spki = Vec::with_capacity(44);
+    spki.extend_from_slice(&[0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00]);
+    spki.extend_from_slice(&der[key_start..key_start + 32]);
+    Some(spki)
 }
 
 pub fn client_hello_block(version: u16, key_hash: &[u8], proxy: bool) -> Result<Vec<u8>, EncodeError> {
@@ -102,18 +145,20 @@ pub fn client_hello_block_key(version: u16, key_hash: &[u8], proxy: bool, auth_p
     let mut c = Vec::new();
     w_u16(&mut c, version);
     w_short(&mut c, key_hash)?;
-    // Stock wire order (official smp-server): version, keyHash, proxyServer Bool,
-    // authPubKey Maybe, [clientService Maybe v>=16] — binary tags 0x00/0x01.
-    c.push(if proxy { 0x01 } else { 0x00 });
-    match &auth_pub {
-        Some(k) => {
-            c.push(0x01);
+    // Stock layout (simplexmq Transport.hs, SMPClientHandshake): version, keyHash,
+    //   authPubKey (v>=7): ONLY if present — raw SPKI DER bytes, len-prefixed, NO Maybe tag
+    //   proxyServer (v>=14): 'T' | 'F'
+    //   clientService (v>=16): '0' (Nothing) | '1' + payload — we always send Nothing.
+    if version >= 7 {
+        if let Some(k) = &auth_pub {
             w_short(&mut c, k)?;
         }
-        None => c.push(0x00),
+    }
+    if version >= 14 {
+        c.push(if proxy { b'T' } else { b'F' });
     }
     if version >= 16 {
-        c.push(0x00); // clientService = Nothing
+        c.push(b'0'); // clientService = Nothing
     }
     pad(&c, BLOCK_SIZE)
 }
@@ -127,25 +172,54 @@ pub fn parse_client_hello(block: &[u8]) -> Result<(u16, Vec<u8>, bool), EncodeEr
 pub type ClientHelloKey = (u16, Vec<u8>, bool, Option<Vec<u8>>);
 pub fn parse_client_hello_key(block: &[u8]) -> Result<ClientHelloKey, EncodeError> {
     let c0 = unpad(block)?;
-    // Stock layout: v, keyHash, proxy(0x00/0x01), auth Maybe, [service v>=16].
-    // Legacy layout (ours pre-interop): v, keyHash, auth ('0'/'1'), proxy ('T'/'F').
+    // Stock layout (simplexmq Transport.hs): v, keyHash, [auth SPKI short (v>=7) if present],
+    //   proxyServer 'T'/'F' (v>=14), clientService '0'/'1' (v>=16).
+    // Legacy layout kept as fallback for peers built with the pre-interop encoder:
+    //   v, keyHash, tagged Maybe auth, tagged proxy.
     let c: &[u8] = if c0.len() >= 4 && u16::from_be_bytes([c0[0], c0[1]]) as usize == c0.len() - 2 { &c0[2..] } else { &c0[..] };
-    let parse = |c: &[u8], stock: bool| -> Option<ClientHelloKey> {
+    let parse_stock = |c: &[u8]| -> Option<ClientHelloKey> {
         let mut r = Reader::new(c);
         let v = r.u16().ok()?;
         let kh = r.short().ok()?;
-        let (proxy, auth) = if stock {
-            let proxy = matches!(r.u8().ok()?, 0x01 | b'T');
-            let auth = match r.u8().ok()? { 0x01 | b'1' => Some(r.short().ok()?), _ => None };
-            (proxy, auth)
-        } else {
-            let auth = match r.u8().ok()? { 0x01 | b'1' => Some(r.short().ok()?), _ => None };
-            let proxy = matches!(r.u8().ok()?, 0x01 | b'T');
-            (proxy, auth)
-        };
+        let mut auth = None;
+        if v >= 7 {
+            match r.peek_u8().ok()? {
+                b'T' | b'F' => {} // no auth key in this hello
+                b => {
+                    let der = r.short().ok()?;
+                    // SPKI DER always starts with a SEQUENCE tag 0x30; sanity-check to
+                    // avoid swallowing the proxy byte on tagless/legacy layouts.
+                    if der.first() != Some(&0x30) { return None; }
+                    auth = Some(der);
+                    let _ = b;
+                }
+            }
+        }
+        let proxy = if v >= 14 {
+            match r.u8().ok()? {
+                b'T' => true,
+                b'F' => false,
+                _ => return None,
+            }
+        } else { false };
+        if v >= 16 {
+            match r.u8().ok()? {
+                b'0' => {}
+                // '1' = clientService present: not yet supported by this parser
+                _ => return None,
+            }
+        }
         Some((v, kh, proxy, auth))
     };
-    parse(c, true).or_else(|| parse(c, false))
+    let parse_legacy = |c: &[u8]| -> Option<ClientHelloKey> {
+        let mut r = Reader::new(c);
+        let v = r.u16().ok()?;
+        let kh = r.short().ok()?;
+        let auth = match r.u8().ok()? { 0x01 | b'1' => Some(r.short().ok()?), _ => None };
+        let proxy = matches!(r.u8().ok()?, 0x01 | b'T');
+        Some((v, kh, proxy, auth))
+    };
+    parse_stock(c).or_else(|| parse_legacy(c))
         .ok_or_else(|| EncodeError("bad client hello layout".into()))
 }
 
@@ -323,6 +397,9 @@ pub fn tls_client_config(key_hash: [u8; 32]) -> std::io::Result<Arc<ClientConfig
         .with_custom_certificate_verifier(Arc::new(PinVerifier { key_hash }))
         .with_no_client_auth();
     cfg.alpn_protocols = vec![ALPN_SMP.to_vec()];
+    if std::env::var("SSLKEYLOGFILE").is_ok() {
+        cfg.key_log = Arc::new(rustls::KeyLogFile::new());
+    }
     Ok(Arc::new(cfg))
 }
 

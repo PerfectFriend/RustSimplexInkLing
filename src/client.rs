@@ -70,17 +70,44 @@ impl Client {
     fn handshake(stream: &mut BoxStream, key_hash: &[u8], tls_binding: Option<&[u8]>) -> ClResult<HandshakeKeys> {
         let sh = read_block(stream).map_err(map_e)?;
         let (s_min, s_max, sid, auth_spki) = parse_server_hello_key(&sh).map_err(map_e)?;
-        let negotiated = crate::transport::negotiate_version(s_min, s_max, SMP_VERSION, SMP_VERSION);
+        let negotiated = crate::transport::negotiate_version(s_min, s_max, SMP_VERSION, SMP_VERSION)
+            .ok_or_else(|| map_e(format!("no common SMP version (server {s_min}..{s_max}, client {SMP_VERSION})")))?;
+        if std::env::var("SMP_DEBUG").is_ok() {
+            eprintln!("DBG hs: server range {}..{} negotiated {} sid_len={} auth_spki={}", s_min, s_max, negotiated, sid.len(), auth_spki.as_ref().map(|d| d.len()).map(|n| n.to_string()).unwrap_or("none".into()));
+            eprintln!("DBG hs: sid={}", sid.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            if let Some(der) = &auth_spki {
+                eprintln!("DBG hs: auth_spki_der={}", der.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            }
+        }
+        if std::env::var("SMP_DUMP").is_ok() {
+            std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/sid.bin", &sid).ok();
+            if let Some(der) = &auth_spki {
+                std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/spki.bin", der).ok();
+            }
+        }
+        if std::env::var("SMP_DUMP").is_ok() {
+            std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/hello.bin", &sh).ok();
+        }
         // channel binding (spec appendix A): client MUST assert sessionIdentifier == tls-unique.
         check_session_binding(&sid)?;
         // SEC-04: enforce binding when the relay supplied a non-empty sessionId (TLS Finished); plain/local sid is empty.
         if let Some(tb) = tls_binding { if !sid.is_empty() { verify_channel_binding(&sid, tb)?; } }
         let eph = x25519_keypair();
         let eph_priv = eph.secret.to_bytes();
-        let ch = client_hello_block_key(SMP_VERSION, key_hash, false, Some(spki_x25519(eph.public.as_bytes()))).map_err(map_e)?;
+        if std::env::var("SMP_DUMP").is_ok() {
+            std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/eph_priv.bin", eph_priv).ok();
+            std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/eph_pub.bin", eph.public.as_bytes()).ok();
+        }
+        let ch = client_hello_block_key(negotiated, key_hash, false, Some(spki_x25519(eph.public.as_bytes()))).map_err(map_e)?;
+        if std::env::var("SMP_DUMP").is_ok() {
+            std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/our_hello.bin", &ch).ok();
+        }
         write_block(stream, &ch).map_err(map_e)?;
         let eph = auth_spki.and_then(|der| parse_spki(&der).ok()).map(|(_a, raw)| raw);
-        Ok((sid, eph, eph_priv, negotiated))
+        if std::env::var("SMP_DEBUG").is_ok() {
+            eprintln!("DBG hs: server eph parsed={} strict_will_enable={}", eph.is_some(), eph.is_some() && std::env::var("SMP_STRICT").as_deref() == Ok("1"));
+        }
+        Ok((sid, eph, eph_priv, Some(negotiated)))
     }
 
     /// Run the SMP handshake over an already-connected stream (e.g. openssl probe),
@@ -134,6 +161,9 @@ impl Client {
         }
         if let (Some(p), Some(srv)) = (self.eph_priv, self.server_eph_pub) {
             let secret = x25519_dh_checked(&p.into(), &x25519_public(srv))?;
+            if std::env::var("SMP_DUMP").is_ok() {
+                std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/dh.bin", secret).ok();
+            }
             self.enable_strict(&secret);
         }
         Ok(())

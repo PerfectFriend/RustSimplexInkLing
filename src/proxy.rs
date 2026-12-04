@@ -58,7 +58,9 @@ pub fn open_proxy_session(dest_host: &str, dest_port: u16, dest_key_hash: &[u8])
     let (_alg, dest_pub_raw) = parse_spki(&dest_pub_der).map_err(|e| e.to_string())?;
     // send our client hello as a proxy client (proxyServer = T) with our ephemeral pubkey
     let eph = x25519_keypair();
-    let ch = client_hello_block_key(SMP_VERSION, dest_key_hash, true, Some(spki_x25519(&eph.public.to_bytes())))
+    let neg_v = crate::transport::negotiate_version(v_min, v_max, SMP_VERSION, SMP_VERSION)
+        .ok_or_else(|| format!("no common SMP version (destination {v_min}..{v_max}, us {SMP_VERSION})"))?;
+    let ch = client_hello_block_key(neg_v, dest_key_hash, true, Some(spki_x25519(&eph.public.to_bytes())))
         .map_err(|e| e.to_string())?;
     write_block(&mut stream, &ch).map_err(|e| e.to_string())?;
     let sess_secret = x25519_dh_checked(&eph.secret, &x25519_public(dest_pub_raw))?;

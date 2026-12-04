@@ -111,6 +111,9 @@ impl<'a> Reader<'a> {
         let n = self.u16()? as usize;
         Ok(self.take(n)?.to_vec())
     }
+    pub fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
+    }
     pub fn rest(&mut self) -> &'a [u8] {
         let s = &self.buf[self.pos..];
         self.pos = self.buf.len();

@@ -404,7 +404,8 @@ async fn handshake(
 ) -> Result<(Vec<u8>, Option<[u8; 32]>, [u8; 32], Option<u16>), String> {
     let sh = read_block(stream).await?;
     let (s_min, s_max, sid, auth_spki) = parse_server_hello_key(&sh).map_err(map_e)?;
-    let neg_v = crate::transport::negotiate_version(s_min, s_max, crate::protocol::SMP_VERSION, crate::protocol::SMP_VERSION);
+    let neg_v = crate::transport::negotiate_version(s_min, s_max, crate::protocol::SMP_VERSION, crate::protocol::SMP_VERSION)
+        .ok_or_else(|| format!("no common SMP version (server {s_min}..{s_max}, client {})", crate::protocol::SMP_VERSION))?;
     // channel binding (spec appendix A): the client asserts sessionIdentifier
     // equals the TLS binding.
     check_session_binding(&sid)?;
@@ -416,7 +417,7 @@ async fn handshake(
     let eph = x25519_keypair();
     let eph_priv = eph.secret.to_bytes();
     let ch = client_hello_block_key(
-        SMP_VERSION,
+        neg_v,
         key_hash,
         false,
         Some(spki_x25519(eph.public.as_bytes())),
@@ -426,5 +427,5 @@ async fn handshake(
     let eph = auth_spki
         .and_then(|der| parse_spki(&der).ok())
         .map(|(_a, raw)| raw);
-    Ok((sid, eph, eph_priv, neg_v))
+    Ok((sid, eph, eph_priv, Some(neg_v)))
 }

@@ -75,8 +75,8 @@ x25519-dalek = { version = "3", features = ["static_secrets"] }
 # secret-dependent branches in constant-time arithmetic).
 x448 = { version = "=0.14.0-pre.12", features = ["static_secrets"] }
 ed25519-dalek = { version = "3", features = ["rand_core"] }
-crypto_secretbox = "0.1"
-aead = "0.5"
+salsa20 = "0.10"
+poly1305 = "0.8"
 sha2 = "0.10"
 hkdf = "0.12"
 rand = "0.10"

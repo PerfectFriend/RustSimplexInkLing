@@ -7,10 +7,9 @@
 //!
 //! Panic-free: every fallible step returns Result (a panic here would lose the chain).
 
-use aead::{Aead, KeyInit};
 use hkdf::Hkdf;
 use sha2::Sha512;
-use crypto_secretbox::{Key, Nonce, XSalsa20Poly1305};
+use crate::crypto::{simplex_secretbox_open, simplex_secretbox_seal};
 use std::io::{Read, Write};
 
 pub const BLOCK_SIZE: usize = 16384;
@@ -90,10 +89,7 @@ pub fn unpad_block(buf: &[u8]) -> Result<Vec<u8>, &'static str> {
 pub fn encrypt_block(ck: &[u8; 32], encoded_block: &[u8]) -> Result<([u8; 32], Vec<u8>), &'static str> {
     let (ck2, key, nonce) = sbc_hkdf(ck)?;
     let padded = pad_block(encoded_block, PAD_LEN)?;
-    let cipher = XSalsa20Poly1305::new(Key::from_slice(&key));
-    let ct = cipher
-        .encrypt(Nonce::from_slice(&nonce), padded.as_slice())
-        .map_err(|_| "secretbox encrypt")?;
+    let ct = simplex_secretbox_seal(&key, &nonce, &padded);
     debug_assert_eq!(ct.len(), BLOCK_SIZE);
     Ok((ck2, ct))
 }
@@ -104,10 +100,13 @@ pub fn decrypt_block(ck: &[u8; 32], block: &[u8]) -> Result<([u8; 32], Vec<u8>),
         return Err("bad block size");
     }
     let (ck2, key, nonce) = sbc_hkdf(ck)?;
-    let cipher = XSalsa20Poly1305::new(Key::from_slice(&key));
-    let pt = cipher
-        .decrypt(Nonce::from_slice(&nonce), block)
-        .map_err(|_| "bad tag")?;
+    if std::env::var("SMP_DUMP").is_ok() {
+        std::fs::write("/tmp/smp_block.bin", block).ok();
+        std::fs::write("/tmp/smp_ck.bin", ck).ok();
+        std::fs::write("/tmp/smp_key.bin", &key).ok();
+        std::fs::write("/tmp/smp_nonce.bin", &nonce).ok();
+    }
+    let pt = simplex_secretbox_open(&key, &nonce, block).ok_or("bad tag")?;
     Ok((ck2, unpad_block(&pt)?))
 }
 
@@ -121,6 +120,9 @@ pub fn strict_keys(session_id: &[u8], secret: &[u8], client: bool) -> Result<([u
 pub fn write_block_encrypted<W: Write>(w: &mut W, ck: &mut [u8; 32], encoded_block: &[u8]) -> std::io::Result<()> {
     let (next, ct) = encrypt_block(ck, encoded_block).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     *ck = next;
+    if std::env::var("SMP_DUMP").is_ok() {
+        std::fs::write("/home/thomas/Projects/InkLing/RustSimplex/target/smp_debug/ping_block.bin", &ct).ok();
+    }
     w.write_all(&ct)?;
     w.flush()
 }
@@ -214,3 +216,8 @@ mod tests {
         assert_eq!(pong, b"PONG");
     }
 }
+
+#[cfg(test)]
+fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+#[cfg(not(test))]
+fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
