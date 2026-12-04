@@ -14,7 +14,7 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 | simplexmq xSalsa20 = `HSalsa20(HSalsa20(key,0ᴵ⁶), n[:16])`, поток `Salsa20(subkey, n[16:24])` | ✅ исправлено в `src/crypto.rs` / `src/sb_chain.rs` | PALADIN live round-trip vs `simplexchat/smp-server:latest` (локальный docker `smp-re-test`, 127.0.0.1:5223): PING→PONG, NEW→IDS, SUB→SOK, SEND→MSG (тело `hello over rust smp engine` расшифровано), ACK→OK, DEL→OK |
 | Золотой вектор (KAT) | ✅ `crypto::tests::simplex_secretbox_kat` | тест зелёный; ассертит, что libsodium-вариант НЕ совпадает |
 | `reconnect_after_server_restart` | ✅ починен | парсер server-hello теперь двуформатный (legacy `'0'/'1'`+short SPKI — наш plain-engine; stock v15–23 chain layout) |
-| Тесты | ✅ 210 passed / 0 failed (было 209, +1 KAT) | `cargo test --offline` |
+| Тесты | ✅ 217 passed / 0 failed (rev.16: −210 + property-тесты codec) | `cargo test --offline` |
 | clippy | ✅ 0 warnings (3 старых warning в sb_chain убраны) | `cargo clippy --all-targets` |
 | `cargo audit` | ✅ 0 vulnerabilities; 4 allowlisted warnings (как и раньше) | cargo-audit 0.23.0 |
 | CI на GitHub | ✅ зелёный (run 47299106001, 17/17) | был красным на 4 джобах → починен |
@@ -47,7 +47,7 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
 - [x] `README.md`/`docs/SECURITY.md`: 210 тестов (sync_docs.sh)
 - [x] `RELEASE-READINESS.md`: ревизия 15 добавлена (не переписана)
 - [x] `ROADMAP.md`: шапка обновлена, план 2026-12-03 помечен SUPERSEDED
-- [ ] `RELEASE-NOTES`/CHANGELOG: запись о double-HSalsa20 фиксе — открыто, сделать при выпуске v0.99.4-тег/релизе
+- [x] `CHANGELOG`: запись о double-HSalsa20 фиксе и wire-codec fix — закрыто rev.16 (CHANGELOG.md Unreleased)
 - [x] `cargo audit` локально: 0 vulnerabilities, 4 allowlisted warnings
 
 ### R1.5 — Регресс-щит (S–M) — DONE 2026-12-04
@@ -67,8 +67,9 @@ libsodium; см. ниже). Статус прежнего плана: не «в�
    NTF signed commands (SNEW/TNEW) — **не сделано** (нужны Ed25519 auth-keys + PKCS#8/SPKI; см. §4 RELEASE-READINESS).
 4. **R2.4 ✅** Негативные тесты PinVerifier добавлены: `tls_expired_leaf_rejected`,
    `tls_clientauth_only_leaf_rejected` (всего 212 тестов green).
-5. **R2.5** Вопрос SNI/hostname verification — открыт (не блокирует: pin по keyHash строже DNS).
+5. **R2.5 ✅ (rev.16)** Вопрос SNI/hostname verification — закрыт документом: `docs/SECURITY.md` §«SNI и hostname verification» (2026-12-04). Pin по keyHash — намеренный дизайн, DNS-имя не проверяется; `with_sni=false` для egress-фильтров. Ограничение: смена ключа роутера = новый pin (by design).
 6. **R2.6** (новое) Разобраться, почему 64 KiB XFTP sub-check даёт partial — entitlement vs bug.
+7. **R2.7 ✅ (rev.16, NEW)** Wire-codec `Maybe` fix: property-тесты (2000 кейсов/Command, BrokerMsg) поймали асимметрию энкодера/декодера (`w_maybe` писал raw, `read_maybe_vec` читал shortString) + неверные форматы `queueReqData`/`ntfCreds`/`queueMode`. Исправлено по ABNF `protocol/simplex-messaging.md`; golden-векторы `new_command_wire_layout_matches_abnf` / `ids_wire_layout_matches_abnf`; `Command`/`BrokerMsg` получили `PartialEq`. Остаточное: `PRXY` кодек в Rust не соответствует ABNF (`PRXY <hosts> <port> <fingerprint> <auth>`) — отложено, public relay proxy сейчас отказывает (`PROXY DISABLED`); при работе с приватным прокси — сверить с живым сервером.
 
 ### R3 — Релиз 1.0 (1 неделя после R2)
 - R3.1 State-machine proptest по `docs/state-machine.md` (каждая последовательность → валидный

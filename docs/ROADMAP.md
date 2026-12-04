@@ -1,11 +1,9 @@
 # ROADMAP — simplex-rs
 
-> **Обновлено 2026-12-04 (ревизия 15):** sb_chain разблокирован (двойной HSalsa20 —
-> simplexmq xSalsa20, не libsodium); живой прогон против `simplexchat/smp-server:latest` зелёный
-> (PING→…→DEL, тело расшифровано). MSRV → 1.88; 210 тестов; CI починен (был красным на 4 джобах).
+> **Обновлено 2026-12-04 (ревизия 16):** wire-codec Maybe исправлен по ABNF (queueReqData/ntfCreds/queueMode/basicAuth), +spec-golden векторы; 217 тестов, clippy clean. Ранее: sb_chain разблокирован (двойной HSalsa20), живой прогон зелёный. MSRV → 1.88.
 > Актуальный план: **`docs/plans/2026-12-04-evolution-v2.md`** (supersedes 2026-12-03 final-evolution).
 >
-> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 15).
+> Готовность к релизу: **`docs/RELEASE-READINESS.md`** (ревизия 16).
 > Этот файл — краткая история и указатель; правки вносятся вместе с планом.
 
 ## Done (v0.50–v0.61)

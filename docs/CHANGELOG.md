@@ -8,6 +8,32 @@ tag on push (`git tag vX.Y.Z` → GitHub Actions → crates.io publish + GitHub 
 Work in progress toward v1.0. See `docs/RELEASE-READINESS.md` for the readiness audit and the
 remaining gates.
 
+### Fixed — wire codec (found by new property tests)
+
+- **`Maybe` encoding was asymmetric and mostly wrong on the send path.** The SMP wire spec
+  encodes `Maybe a` as `'0'` | `'1'` <> `encode(a)`, where `encode(shortString)` carries its own
+  1-byte length. The encoder wrote `'1'` + raw payload for every `Maybe` field; the decoder
+  expected `'1'` + shortString for every `Maybe` field. Both were wrong for structured fields:
+  - `optQueueReqData` (NEW) is `'0' | '1' queueReqData` — structured (`'M'|'C'` + optional link
+    payload), **no** length prefix — both sides now agree (raw span captured/emitted verbatim).
+  - `optNtfCreds` (NEW and IDS) is `'1' shortString(auth SPKI) shortString(dh SPKI)` — was encoded
+    as raw blob / decoded as a single shortString. Fixed both directions.
+  - `queueMode` (IDS) is `'0' | '1'` + single raw byte `'M'|'C'` — decoder now reads one byte.
+  - `optBasicAuth` / `optServiceId` (SOK) — encoder now emits `'1'` + shortString (was raw).
+  The first three could not round-trip *and* would desynchronize the stock server parser; live
+  interop was green only because all these optionals had value `None` in the live runs.
+
+### Added
+
+- `tests/wire_roundtrip.rs` (3 tests, seeded xorshift PRNG, no new deps): property round-trips
+  for all 20 `Command` variants, all 13 `BrokerMsg` variants, and `pad`/`unpad`.
+- `tests/wire.rs`: ABNF golden vectors `new_command_wire_layout_matches_abnf`,
+  `ids_wire_layout_matches_abnf`.
+  217 tests total, 0 failed; clippy clean.
+- `#[derive(PartialEq)]` on `Command` and `BrokerMsg` (required by round-trip assertions).
+- Earlier in this cycle (tagged v0.99.4+): sb_chain double-HSalsa20 fix, hostile-chain TLS tests
+  (expired leaf, clientAuth-only EKU) — see `docs/plans/2026-12-04-evolution-v2.md`.
+
 ## v0.99.4 — security patch (2026-12-03)
 
 - **RUSTSEC-2026-0620 fixed**: curve25519-dalek 4.1.3 → 5.1.0 (AVX-512 scalar-multiplication arithmetic bug).

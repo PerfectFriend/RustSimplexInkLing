@@ -14,7 +14,7 @@ use crate::encoding::*;
 pub const SMP_VERSION: u16 = 23; // currentServerSMPRelayVersion (server range 15..23)
 pub const MAX_RCV_MSG_LEN: usize = 16104; // MaxMessageLen(16088) + 16
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     New {
         rcv_auth_key: Vec<u8>, // SPKI DER
@@ -55,7 +55,7 @@ pub enum Command {
     Fdel { packet_id: Vec<u8> },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrokerMsg {
     Ids {
         rcv_id: Vec<u8>,
@@ -98,12 +98,11 @@ pub fn encode_command(c: &Command) -> Result<Vec<u8>, EncodeError> {
             w_short(&mut o, rcv_dh_key)?;
             w_maybe(&mut o, basic_auth.as_deref())?;
             o.push(*sub_mode);
-            w_maybe(&mut o, queue_req_data.as_deref())?;
-            // v>=17 ntfCreds = Maybe NewNtfCreds; Some carries the pre-encoded Large(auth SPKI)+Large(dh SPKI)
-            match ntf_creds {
-                None => o.push(b'0'),
-                Some(blob) => { o.push(b'1'); o.extend_from_slice(blob); }
-            }
+            // queueReqData is a structured value (queueReqData = queueReqMessaging / queueReqContact),
+            // NOT a length-prefixed string: '1' + raw pre-encoded bytes.
+            w_maybe_raw(&mut o, queue_req_data.as_deref());
+            // v>=17 ntfCreds = Maybe NewNtfCreds; Some carries shortString(auth SPKI) + shortString(dh SPKI)
+            w_maybe_raw(&mut o, ntf_creds.as_deref());
         }
         Command::Sub => o.extend_from_slice(b"SUB"),
         Command::Key(k) => { o.extend_from_slice(b"KEY "); w_short(&mut o, k)?; }
@@ -181,10 +180,10 @@ pub fn encode_broker(m: &BrokerMsg) -> Result<Vec<u8>, EncodeError> {
             w_short(&mut o, rcv_id)?;
             w_short(&mut o, snd_id)?;
             w_short(&mut o, rcv_dh_key)?;
-            w_maybe(&mut o, queue_mode.as_deref())?;
-            w_maybe(&mut o, link_id.as_deref())?;
-            w_maybe(&mut o, service_id.as_deref())?;
-            w_maybe(&mut o, ntf_creds.as_deref())?;
+            w_maybe_byte(&mut o, queue_mode.as_deref())?; // '1' + 'M'|'C'
+            w_maybe(&mut o, link_id.as_deref())?;        // '1' + shortString
+            w_maybe(&mut o, service_id.as_deref())?;     // '1' + shortString
+            w_maybe_raw(&mut o, ntf_creds.as_deref());   // '1' + shortString(auth) + shortString(dh)
         }
         BrokerMsg::Sok(s) => { o.extend_from_slice(b"SOK "); w_maybe(&mut o, s.as_deref())?; }
         BrokerMsg::Msg { msg_id, body } => {
@@ -248,13 +247,60 @@ fn read_tag<'a>(r: &mut Reader<'a>, cmd: &'a [u8]) -> Vec<u8> {
     t
 }
 
+/// Maybe (shortString): '0' | '1' shortString
 fn read_maybe_vec(r: &mut Reader) -> Result<Option<Vec<u8>>, EncodeError> {
     if r.maybe_marker()? {
-        // a maybe-encoded value here is itself a shortString for our fields
         Ok(Some(r.short()?))
     } else {
         Ok(None)
     }
+}
+/// Maybe single raw byte (queueMode 'M'/'C'): '0' | '1' byte
+fn read_maybe_byte(r: &mut Reader) -> Result<Option<Vec<u8>>, EncodeError> {
+    if r.maybe_marker()? {
+        Ok(Some(vec![r.u8()?]))
+    } else {
+        Ok(None)
+    }
+}
+/// Maybe ntfCreds: '0' | '1' shortString(auth SPKI) shortString(dh SPKI). Captures the raw span.
+fn read_maybe_ntf_creds(r: &mut Reader) -> Result<Option<Vec<u8>>, EncodeError> {
+    if !r.maybe_marker()? {
+        return Ok(None);
+    }
+    let start = r.pos;
+    let _ = r.short()?;
+    let _ = r.short()?;
+    Ok(Some(r.buf[start..r.pos].to_vec()))
+}
+/// '0' | '1' + structured queueReqData; captures the raw span.
+/// queueReqData = ('M' optMessagingLinkData | 'C' optContactLinkData)
+///   optMessagingLinkData = '0' | '1' senderId(short) encFixedData(large) encUserData(large)
+///   optContactLinkData   = '0' | '1' linkId(short) senderId(short) encFixedData(large) encUserData(large)
+fn read_maybe_queue_req_data(r: &mut Reader) -> Result<Option<Vec<u8>>, EncodeError> {
+    if !r.maybe_marker()? {
+        return Ok(None);
+    }
+    let start = r.pos;
+    match r.u8()? {
+        b'M' => {
+            if r.maybe_marker()? {
+                let _sender = r.short()?;
+                let _fixed = r.large()?;
+                let _user = r.large()?;
+            }
+        }
+        b'C' => {
+            if r.maybe_marker()? {
+                let _link = r.short()?;
+                let _sender = r.short()?;
+                let _fixed = r.large()?;
+                let _user = r.large()?;
+            }
+        }
+        c => return Err(EncodeError(format!("bad queueReqData tag 0x{c:02x}"))),
+    }
+    Ok(Some(r.buf[start..r.pos].to_vec()))
 }
 
 pub fn parse_broker(cmd: &[u8]) -> Result<BrokerMsg, EncodeError> {
@@ -265,10 +311,10 @@ pub fn parse_broker(cmd: &[u8]) -> Result<BrokerMsg, EncodeError> {
             rcv_id: r.short()?,
             snd_id: r.short()?,
             rcv_dh_key: r.short()?,
-            queue_mode: read_maybe_vec(&mut r)?,
+            queue_mode: read_maybe_byte(&mut r)?,
             link_id: read_maybe_vec(&mut r)?,
             service_id: read_maybe_vec(&mut r)?,
-            ntf_creds: read_maybe_vec(&mut r)?,
+            ntf_creds: read_maybe_ntf_creds(&mut r)?,
         }),
         b"SOK" => Ok(BrokerMsg::Sok(read_maybe_vec(&mut r)?)),
         b"MSG" => {
@@ -319,8 +365,8 @@ pub fn parse_command(cmd: &[u8]) -> Result<Command, EncodeError> {
             let rcv_dh_key = r.short()?;
             let basic_auth = read_maybe_vec(&mut r)?;
             let sub_mode = r.u8()?;
-            let queue_req_data = read_maybe_vec(&mut r)?;
-            let ntf_creds = read_maybe_vec(&mut r)?;
+            let queue_req_data = read_maybe_queue_req_data(&mut r)?;
+            let ntf_creds = read_maybe_ntf_creds(&mut r)?;
             Ok(Command::New { rcv_auth_key, rcv_dh_key, basic_auth, sub_mode, queue_req_data, ntf_creds })
         }
         b"SUB" => Ok(Command::Sub),

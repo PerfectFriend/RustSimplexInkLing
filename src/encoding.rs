@@ -52,8 +52,40 @@ pub fn w_u64(out: &mut Vec<u8>, v: u64) {
 pub fn w_bool(out: &mut Vec<u8>, b: bool) {
     out.push(if b { b'T' } else { b'F' });
 }
-/// Maybe a encoding: "0" or "1" <> inner
+/// Maybe shortString encoding per SMP spec: "0" | "1" <> shortString(1-byte len + bytes).
+/// For structured payloads (queueReqData, ntfCreds, queueMode) use explicit raw encoders —
+/// those are NOT length-prefixed after the "1" marker.
 pub fn w_maybe(out: &mut Vec<u8>, inner: Option<&[u8]>) -> Result<(), EncodeError> {
+    match inner {
+        None => {
+            out.push(b'0');
+            Ok(())
+        }
+        Some(b) => {
+            out.push(b'1');
+            w_short(out, b)
+        }
+    }
+}
+/// "0" | "1" + single raw byte (e.g. queueMode 'M'/'C').
+pub fn w_maybe_byte(out: &mut Vec<u8>, inner: Option<&[u8]>) -> Result<(), EncodeError> {
+    match inner {
+        None => {
+            out.push(b'0');
+            Ok(())
+        }
+        Some(b) => {
+            if b.len() != 1 {
+                return Err(EncodeError(format!("maybe_byte expects 1 byte, got {}", b.len())));
+            }
+            out.push(b'1');
+            out.push(b[0]);
+            Ok(())
+        }
+    }
+}
+/// "0" | "1" + raw pre-encoded payload (no added framing), e.g. queueReqData, ntfCreds.
+pub fn w_maybe_raw(out: &mut Vec<u8>, inner: Option<&[u8]>) {
     match inner {
         None => out.push(b'0'),
         Some(b) => {
@@ -61,7 +93,6 @@ pub fn w_maybe(out: &mut Vec<u8>, inner: Option<&[u8]>) -> Result<(), EncodeErro
             out.extend_from_slice(b);
         }
     }
-    Ok(())
 }
 
 pub struct Reader<'a> {

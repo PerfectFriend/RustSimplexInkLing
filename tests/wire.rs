@@ -20,11 +20,97 @@ fn maybe_and_bool() {
     let mut o = Vec::new();
     w_maybe(&mut o, None::<&[u8]>).unwrap();
     w_maybe(&mut o, Some(b"x")).unwrap();
-    assert_eq!(o, vec![b'0', b'1', b'x']);
+    // Maybe a = "0" | "1" <> encode(a); shortString = len byte + bytes (Encoding.hs / ABNF)
+    assert_eq!(o, vec![b'0', b'1', 1, b'x']);
     let mut o = Vec::new();
     w_bool(&mut o, true);
     w_bool(&mut o, false);
     assert_eq!(o, vec![b'T', b'F']);
+}
+
+#[test]
+fn new_command_wire_layout_matches_abnf() {
+    // NEW = "NEW " rcvAuthKey rcvDhKey optBasicAuth subscribeMode optQueueReqData optNtfCreds
+    //   optBasicAuth = "0" | "1" shortString
+    //   optQueueReqData = "0" | "1" queueReqData          (structured, no length prefix)
+    //   optNtfCreds     = "0" | "1" short(auth SPKI) short(dh SPKI)
+    fn short(b: &[u8]) -> Vec<u8> {
+        let mut v = vec![b.len() as u8];
+        v.extend_from_slice(b);
+        v
+    }
+    let rcv_auth = [0xA1u8; 44];
+    let rcv_dh = [0xB2u8; 44];
+    let auth = [0xC3u8, 0xC4];
+    let auth_key = [0xE5u8; 32];
+    let dh_key = [0xF6u8; 32];
+
+    let cmd = Command::New {
+        rcv_auth_key: rcv_auth.to_vec(),
+        rcv_dh_key: rcv_dh.to_vec(),
+        basic_auth: Some(auth.to_vec()),
+        sub_mode: b'S',
+        queue_req_data: Some(b"M0".to_vec()),
+        ntf_creds: Some([short(&auth_key), short(&dh_key)].concat()),
+    };
+    let mut expected = b"NEW ".to_vec();
+    expected.extend_from_slice(&short(&rcv_auth));
+    expected.extend_from_slice(&short(&rcv_dh));
+    expected.push(b'1');
+    expected.extend_from_slice(&short(&auth));
+    expected.push(b'S');
+    expected.push(b'1');
+    expected.extend_from_slice(b"M0");
+    expected.push(b'1');
+    expected.extend_from_slice(&short(&auth_key));
+    expected.extend_from_slice(&short(&dh_key));
+
+    assert_eq!(encode_command(&cmd).unwrap(), expected);
+    assert_eq!(parse_command(&expected).unwrap(), cmd);
+}
+
+#[test]
+fn ids_wire_layout_matches_abnf() {
+    // IDS = "IDS " rcvId sndId rcvDhPublicKey optQueueMode optLinkId optServiceId optRouterNtfCreds
+    //   optQueueMode = "0" | "1" ('M'|'C')                  (raw single byte)
+    //   optLinkId    = "0" | "1" shortString
+    //   optServiceId = "0" | "1" shortString
+    //   optRouterNtfCreds = "0" | "1" shortString shortString
+    fn short(b: &[u8]) -> Vec<u8> {
+        let mut v = vec![b.len() as u8];
+        v.extend_from_slice(b);
+        v
+    }
+    let rcv_id = [0x11u8; 24];
+    let snd_id = [0x22u8; 24];
+    let dh = [0x33u8; 44];
+    let link = [0x44u8; 8];
+    let ntf_a = [0x55u8; 32];
+    let ntf_b = [0x66u8; 32];
+
+    let msg = BrokerMsg::Ids {
+        rcv_id: rcv_id.to_vec(),
+        snd_id: snd_id.to_vec(),
+        rcv_dh_key: dh.to_vec(),
+        queue_mode: Some(vec![b'M']),
+        link_id: Some(link.to_vec()),
+        service_id: None,
+        ntf_creds: Some([short(&ntf_a), short(&ntf_b)].concat()),
+    };
+    let mut expected = b"IDS ".to_vec();
+    expected.extend_from_slice(&short(&rcv_id));
+    expected.extend_from_slice(&short(&snd_id));
+    expected.extend_from_slice(&short(&dh));
+    expected.extend_from_slice(b"1M");
+    expected.extend_from_slice(b"1");
+    expected.extend_from_slice(&short(&link));
+    expected.push(b'0');
+    expected.push(b'1');
+    expected.extend_from_slice(&short(&ntf_a));
+    expected.extend_from_slice(&short(&ntf_b));
+
+    assert_eq!(encode_broker(&msg).unwrap(), expected);
+    assert_eq!(parse_broker(&expected).unwrap(), msg);
 }
 
 #[test]
