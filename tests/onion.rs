@@ -9,11 +9,11 @@ use smp_rs::server::{spawn_engine, Engine};
 
 #[test]
 fn onion_two_hop_roundtrip() {
+    std::env::set_var("SMP_STRICT", "0");
     std::env::set_var("SMP_ALLOW_LOCAL_PROXY", "1");
-    std::env::remove_var("SMP_STRICT");
 
     // destination router: create a queue directly
-    let dest = Engine::bind_plain("127.0.0.1:0").unwrap();
+    let dest = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (dest_addr, _st1, _sd1, _h1) = spawn_engine(dest);
     let kh = [0xCDu8; 32];
     let mut d = smp_rs::client::Client::connect_plain(dest_addr, &kh).unwrap();
@@ -44,9 +44,9 @@ fn onion_two_hop_roundtrip() {
     assert!(matches!(sk[0], BrokerMsg::Sok(_)), "got {sk:?}");
 
     // two relay engines
-    let r1 = Engine::bind_plain("127.0.0.1:0").unwrap();
+    let r1 = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (r1_addr, _st2, _sd2, _h2) = spawn_engine(r1);
-    let r2 = Engine::bind_plain("127.0.0.1:0").unwrap();
+    let r2 = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (r2_addr, _st3, _sd3, _h3) = spawn_engine(r2);
 
     // fetch relay ephemeral pubs via server hello
@@ -100,6 +100,7 @@ fn ids_dh(ids: &[BrokerMsg]) -> Vec<u8> {
 
 #[test]
 fn onion_wrong_hop_key_cannot_decrypt() {
+    std::env::set_var("SMP_STRICT", "0");
     // a layer encrypted for R2 must not decrypt under R1's key
     let eph = x25519_keypair();
     let r1_pub = x25519_keypair().public.to_bytes();
@@ -116,15 +117,15 @@ fn onion_wrong_hop_key_cannot_decrypt() {
 
 #[test]
 fn onion_single_hop_debug() {
+    std::env::set_var("SMP_STRICT", "0");
     std::env::set_var("SMP_ALLOW_LOCAL_PROXY", "1");
-    std::env::remove_var("SMP_STRICT");
-    let dest = Engine::bind_plain("127.0.0.1:0").unwrap();
+    let dest = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (dest_addr, _a, _b, _c) = spawn_engine(dest);
     let kh = [0xCDu8; 32];
     let mut d = smp_rs::client::Client::connect_plain(dest_addr, &kh).unwrap();
     let ids = d.request(Command::Ping, vec![], None).unwrap();
     assert!(matches!(ids[0], BrokerMsg::Pong));
-    let r1 = Engine::bind_plain("127.0.0.1:0").unwrap();
+    let r1 = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (r1_addr, _d, _e, _f) = spawn_engine(r1);
     let hop1 = fetch_hop(r1_addr).unwrap();
     let dest_hop = fetch_hop(dest_addr).unwrap();
@@ -137,6 +138,7 @@ fn onion_single_hop_debug() {
 /// first hop instead of opening a second one.
 #[test]
 fn client_onion_send_uses_existing_connection() {
+    std::env::set_var("SMP_STRICT", "0");
     let dest = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (dest_addr, _st1, _sd1, _h1) = spawn_engine(dest);
     let kh = [0xCDu8; 32];
@@ -206,6 +208,7 @@ fn client_onion_send_uses_existing_connection() {
 /// public key, so a mismatch would silently produce an unroutable chain.
 #[test]
 fn client_onion_send_rejects_wrong_entry_hop() {
+    std::env::set_var("SMP_STRICT", "0");
     let r1 = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (r1_addr, _st1, _sd1, _h1) = spawn_engine(r1);
     let r2 = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
@@ -232,6 +235,7 @@ fn client_onion_send_rejects_wrong_entry_hop() {
 /// Task 3.2 — a chain of three relays must work, not only two.
 #[test]
 fn onion_three_hop_roundtrip() {
+    std::env::set_var("SMP_STRICT", "0");
     let dest = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (dest_addr, _st1, _sd1, _h1) = spawn_engine(dest);
     let kh = [0xCDu8; 32];
@@ -300,6 +304,7 @@ fn onion_three_hop_roundtrip() {
 /// `ERR BLOCK` instead of both being dispatched.
 #[test]
 fn server_rejects_multiple_forwarded_transmissions() {
+    std::env::set_var("SMP_STRICT", "0");
     let dest = Engine::bind_plain_with_proxy_and_strict("127.0.0.1:0", true, false).unwrap();
     let (dest_addr, _st1, _sd1, _h1) = spawn_engine(dest);
     let dest_port = dest_addr.port();

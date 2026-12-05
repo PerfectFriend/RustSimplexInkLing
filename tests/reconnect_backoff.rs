@@ -45,7 +45,7 @@ fn flaky_server(failures: usize) -> (SocketAddr, Arc<AtomicBool>, std::thread::J
                         drop(tcp);
                         continue;
                     }
-                    let _ = handle_conn(tcp, &Mode::Plain, st.clone(), Some(false), false);
+                    let _ = handle_conn(tcp, &Mode::Plain, st.clone(), None, false);
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(2));

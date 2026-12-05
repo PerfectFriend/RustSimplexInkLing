@@ -113,8 +113,9 @@ fn async_client_is_exposed_and_really_async() {
         "async_client must run on tokio TCP, not std::net"
     );
     assert!(
-        src.contains("tokio_rustls"),
-        "async_client must do a real async TLS 1.3 handshake via tokio-rustls"
+        src.contains("tokio_openssl") && src.contains("tokio::net::TcpStream"),
+        "async_client must do a real async TLS 1.3 handshake via tokio-openssl \
+         (rustls cannot expose the TLS Finished, which the upstream session-id binding needs)"
     );
     assert!(
         !src.contains("spawn_blocking"),

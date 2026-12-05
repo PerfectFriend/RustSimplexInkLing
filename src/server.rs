@@ -1198,6 +1198,13 @@ impl Engine {
         Self::bind_plain_with_proxy_and_strict_opt(addr, allow_local_proxy, strict)
     }
 
+    /// Bind a plain engine with explicit local-proxy permission; strict mode
+    /// is taken from the environment once at bind time (unset = upstream default:
+    /// encryption mandatory at negotiated v >= 11).
+    pub fn bind_plain_with_proxy(addr: &str, allow_local_proxy: bool) -> std::io::Result<Engine> {
+        Self::bind_plain_with_proxy_and_strict_opt(addr, allow_local_proxy, crate::protocol::strict_env_override())
+    }
+
     /// Bind a plain engine with an explicit strict-mode setting.
     pub fn bind_plain_with_strict(addr: &str, strict: bool) -> std::io::Result<Engine> {
         Self::bind_plain_with_proxy_and_strict_opt(addr, false, Some(strict))
