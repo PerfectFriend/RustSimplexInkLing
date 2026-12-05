@@ -436,7 +436,7 @@ pub fn openssl_tls_client(
     alpn: &[u8],
 ) -> std::io::Result<(openssl::ssl::SslStream<TcpStream>, Vec<u8>)> {
     use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion};
-    let io_e = |e: openssl::error::ErrorStack| std::io::Error::new(std::io::ErrorKind::Other, e.to_string());
+    let io_e = |e: openssl::error::ErrorStack| std::io::Error::other(e.to_string());
     let mut builder = SslConnector::builder(SslMethod::tls_client()).map_err(io_e)?;
     builder.set_alpn_protos(alpn).map_err(io_e)?;
     builder.set_min_proto_version(Some(SslVersion::TLS1_2)).map_err(io_e)?;
@@ -452,7 +452,7 @@ pub fn openssl_tls_client(
     }
     ssl.set_connect_state();
     let mut stream = openssl::ssl::SslStream::new(ssl, tcp).map_err(io_e)?;
-    stream.do_handshake().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    stream.do_handshake().map_err(|e| std::io::Error::other(e.to_string()))?;
     verify_pinned_ssl(stream.ssl(), key_hash).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     let mut buf = [0u8; 64];
     let n = stream.ssl().finished(&mut buf);

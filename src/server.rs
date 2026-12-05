@@ -957,9 +957,7 @@ pub fn handle_conn(
     write_block(&mut stream, &hello)?;
     let ch = read_block(&mut stream)?;
     let (v, _kh, _proxy, client_auth) = parse_client_hello_key(&ch).map_err(io_err)?;
-    if std::env::var_os("SMP_DEBUG").is_some() {
-        if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] client hello: v={v} proxy={_proxy} auth={}", client_auth.is_some()); }
-    }
+    if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] client hello: v={v} proxy={_proxy} auth={}", client_auth.is_some()); }
     if v != SMP_VERSION {
         return Err(io_err(format!("version {v} != {SMP_VERSION}")));
     }
@@ -977,9 +975,7 @@ pub fn handle_conn(
     // at negotiated v >= 11 when the client sent authPubKey.
     // strict: Some(true) forces on, Some(false) forces off, None = auto (v >= 11 + auth key).
     let enabled = strict.unwrap_or(v >= ENCRYPTED_BLOCK_SMP_VERSION);
-    if std::env::var_os("SMP_DEBUG").is_some() {
-        if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] strict eval: strict={:?} v={} enabled={} sess_secret={} hk_len={}", strict, v, enabled, ctx.sess_secret.is_some(), session_id.len()); }
-    }
+    if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] strict eval: strict={:?} v={} enabled={} sess_secret={} hk_len={}", strict, v, enabled, ctx.sess_secret.is_some(), session_id.len()); }
     let (mut s_snd, mut s_rcv) = if enabled {
         // U-11/F-13: with strict forced on the connection must fail CLOSED — a missing
         // authPubKey or a key-derivation error is a hard error, never a silent

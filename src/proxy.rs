@@ -151,7 +151,7 @@ pub fn relay_pfwd(conn: &Arc<Mutex<ProxyConn>>, pfwd_corr: &[u8], version: u16, 
     let ProxyConn { stream, snd_ck, rcv_ck, .. } = &mut *g;
     match snd_ck {
         Some(ck) => {
-            let raw = encode_block_raw(&[wire.clone()]).map_err(|e| e.to_string())?;
+            let raw = encode_block_raw(std::slice::from_ref(&wire)).map_err(|e| e.to_string())?;
             let mut ck = *ck;
             crate::sb_chain::write_block_encrypted(stream, &mut ck, &raw).map_err(|e| e.to_string())?;
             *snd_ck = Some(ck);

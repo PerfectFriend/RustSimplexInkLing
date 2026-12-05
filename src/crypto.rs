@@ -156,15 +156,6 @@ fn poly1305_tag(key: &[u8], msg: &[u8]) -> [u8; 16] {
     Poly1305::new((&blk).into()).compute_unpadded(msg).into()
 }
 
-/// Constant-time equality for 32-byte values (pin comparisons). Not for variable-length secrets.
-pub(crate) fn ct_eq32(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
 /// simplexmq-compatible secretbox: NaCl layout (tag || ciphertext), key used directly
 /// (NO HSalsa beforenm — simplexmq's cryptoBox passes the DH secret straight into xSalsa20).
 pub fn simplex_secretbox_seal(key: &[u8; 32], nonce: &[u8; 24], msg: &[u8]) -> Vec<u8> {

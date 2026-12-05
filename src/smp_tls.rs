@@ -76,5 +76,5 @@ impl SmpTlsServer {
 
 /// Helper for callers that hold `io::Result`: wrap a string error.
 pub fn io_err(e: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::Other, e.into())
+    io::Error::other(e.into())
 }
