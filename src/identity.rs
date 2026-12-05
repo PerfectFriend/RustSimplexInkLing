@@ -21,12 +21,16 @@ pub struct RouterIdentity {
 impl RouterIdentity {
     /// Generate a fresh router identity for `host`.
     pub fn generate(host: &str) -> Result<RouterIdentity, String> {
-        // offline (root) CA cert — self-signed, owns the offline signing key
+        // offline (root) CA cert — self-signed, owns the offline signing key.
+        // Extension layout mirrors simplexmq's offline CA (no KU, BC+SKID+AKID):
+        // the Haskell client's x509 stack is picky about unexpected CA extensions.
         let offline_kp = KeyPair::generate_for(&PKCS_ED25519).map_err(|e| e.to_string())?;
-        let mut off =
-            CertificateParams::new(vec!["simplex-offline".to_string()]).map_err(|e| e.to_string())?;
+        let mut off = CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
         off.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        off.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::DigitalSignature];
+        off.key_usages = vec![];
+        off.use_authority_key_identifier_extension = true;
+        off.not_before = rcgen::date_time_ymd(2025, 1, 1);
+        off.not_after = rcgen::date_time_ymd(2045, 1, 1);
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, "simplex-rs offline router");
         off.distinguished_name = dn;
@@ -35,13 +39,24 @@ impl RouterIdentity {
         // keyHash = SHA-256 of the FULL offline CA certificate DER (x509 getFingerprint HashSHA256)
         let key_hash = sha256(&offline_der);
 
-        // online (leaf) cert — signed by the offline CA, ServerAuth, SAN = host
+        // online (leaf) cert — signed by the offline CA, ServerAuth.
+        // Extension layout mirrors simplexmq's leaf: explicit CA:FALSE, SKID/AKID,
+        // KU = digitalSignature|contentCommitment|keyAgreement, no SAN
+        // (clients pin the chain via the smp:// keyHash, CN carries host:port).
         let online_kp = KeyPair::generate_for(&PKCS_ED25519).map_err(|e| e.to_string())?;
-        let mut on = CertificateParams::new(vec![host.to_string()]).map_err(|e| e.to_string())?;
+        let mut on = CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
+        on.is_ca = IsCa::ExplicitNoCa;
+        on.use_authority_key_identifier_extension = true;
+        on.not_before = rcgen::date_time_ymd(2025, 1, 1);
+        on.not_after = rcgen::date_time_ymd(2045, 1, 1);
         let mut dn2 = DistinguishedName::new();
         dn2.push(DnType::CommonName, host);
         on.distinguished_name = dn2;
-        on.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        on.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::ContentCommitment,
+            KeyUsagePurpose::KeyAgreement,
+        ];
         on.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let online_cert = on.signed_by(&online_kp, &ca).map_err(|e| e.to_string())?;
         let online_der = online_cert.der().to_vec();

@@ -13,17 +13,35 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::{
-    ClientConfig, ClientConnection, DigitallySignedStruct, Error as TlsError, ServerConfig,
-    ServerConnection, SignatureScheme, StreamOwned,
-};
+#[cfg(feature = "v71-probes")]
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+#[cfg(feature = "v71-probes")]
+use rustls::{ClientConfig, ClientConnection};
 
 use crate::encoding::*;
-use crate::identity::{cert_fingerprint, RouterIdentity};
 
 pub const ALPN_SMP: &[u8] = b"smp/1";
+/// Lowest SMP relay version the server advertises (matches stock simplexmq).
+pub const SMP_MIN_VERSION: u16 = 15;
+
+fn der_len_bytes(n: usize) -> Vec<u8> {
+    if n < 0x80 {
+        vec![n as u8]
+    } else if n < 0x100 {
+        vec![0x81, n as u8]
+    } else {
+        vec![0x82, (n >> 8) as u8, (n & 0xff) as u8]
+    }
+}
+
+fn der_wrap(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(1 + 3 + content.len());
+    v.push(tag);
+    v.extend_from_slice(&der_len_bytes(content.len()));
+    v.extend_from_slice(content);
+    v
+}
 
 // ---------- handshake blocks ----------
 
@@ -46,6 +64,61 @@ pub fn server_hello_block_key(min_v: u16, max_v: u16, session_id: &[u8], auth_pu
         None => c.push(b'0'), // authPubKey = Nothing
     }
     pad(&c, BLOCK_SIZE)
+}
+
+/// Stock-compatible (simplexmq v7.x) SMP server hello block.
+///
+/// Stock `smpServerHandshake` wire format (observed from a running stock
+/// server and from the haskell source):
+///   min (u16 BE), max (u16 BE), sessionId (shortStr),
+///   then `CertChainPubKey`: u8 cert_count, per cert u16 BE len + DER cert,
+///   then u16 BE len + DER `SignedObject` wrapping the X25519 SPKI,
+///   signed with the leaf Ed25519 key.
+/// No authPubKey wrapper, no trailing serverInfo.
+/// `session_id` MUST be the peer's TLS Finished verify_data (RFC 5705/8446).
+pub fn server_hello_stock_block(min_v: u16, max_v: u16, session_id: &[u8], leaf_der: &[u8], ca_der: &[u8], x25519_pub: &[u8; 32], ed_pkcs8: &[u8]) -> Result<Vec<u8>, EncodeError> {
+    use rcgen::{KeyPair, PKCS_ED25519, SigningKey};
+
+    if session_id.is_empty() || session_id.len() > 255 {
+        return Err(EncodeError(format!("bad session id length {}", session_id.len())));
+    }
+    let obj_raw = crate::crypto::spki_x25519(x25519_pub); // 44 bytes, equals ObjRaw (SPKI DER)
+    let kp = KeyPair::from_pkcs8_der_and_sign_algo(
+        &rustls::pki_types::PrivatePkcs8KeyDer::from(ed_pkcs8.to_vec()),
+        &PKCS_ED25519,
+    )
+    .map_err(|e| EncodeError(format!("leaf key: {e}")))?;
+    let sig = kp.sign(&obj_raw).map_err(|e| EncodeError(format!("sign: {e}")))?;
+    // AlgId = SEQUENCE { OID 1.3.101.112 } — Ed25519, no parameters.
+    let alg_id: &[u8] = &[0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70];
+    let mut bit_string_content = Vec::with_capacity(1 + sig.len());
+    bit_string_content.push(0x00); // 0 unused bits
+    bit_string_content.extend_from_slice(&sig);
+    let bit_string = der_wrap(0x03, &bit_string_content);
+    let signed_inner = [obj_raw.as_slice(), alg_id, bit_string.as_slice()].concat();
+    let signed_object = der_wrap(0x30, &signed_inner);
+
+    let mut auth = Vec::with_capacity(1 + 2 + leaf_der.len() + 2 + ca_der.len() + 2 + signed_object.len());
+    auth.push(2u8);
+    auth.extend_from_slice(&(leaf_der.len() as u16).to_be_bytes());
+    auth.extend_from_slice(leaf_der);
+    auth.extend_from_slice(&(ca_der.len() as u16).to_be_bytes());
+    auth.extend_from_slice(ca_der);
+    auth.extend_from_slice(&(signed_object.len() as u16).to_be_bytes());
+    auth.extend_from_slice(&signed_object);
+
+    let mut body = Vec::with_capacity(4 + 1 + session_id.len() + auth.len());
+    w_u16(&mut body, min_v);
+    w_u16(&mut body, max_v);
+    body.push(session_id.len() as u8);
+    body.extend_from_slice(session_id);
+    body.extend_from_slice(&auth);
+
+    let mut block = Vec::with_capacity(BLOCK_SIZE);
+    block.extend_from_slice(&(body.len() as u16).to_be_bytes());
+    block.extend_from_slice(&body);
+    block.resize(BLOCK_SIZE, b'#');
+    Ok(block)
 }
 
 /// SMP version negotiation (plan item 15): the effective version is
@@ -288,119 +361,105 @@ pub type BoxStream = Box<dyn RW>;
 
 // ---------- TLS ----------
 
-pub fn tls_server_config(id: &RouterIdentity) -> std::io::Result<Arc<ServerConfig>> {
-    let provider = rustls::crypto::aws_lc_rs::default_provider();
-    let mut cfg = ServerConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
-        .with_no_client_auth()
-        .with_single_cert(id.cert_chain(), PrivateKeyDer::Pkcs8(id.private_key()))
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    cfg.alpn_protocols = vec![ALPN_SMP.to_vec()];
-    Ok(Arc::new(cfg))
-}
-
-/// Client-side certificate verifier: pins the router by keyHash (SHA-256 of offline SPKI)
-/// found anywhere in the presented chain; handshake CertificateVerify is checked against
-/// the leaf key via the provider's signature algorithms.
-#[derive(Debug)]
-pub struct PinVerifier {
-    pub key_hash: [u8; 32],
-}
-
-impl ServerCertVerifier for PinVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp: &[u8],
-        now: UnixTime,
-    ) -> Result<ServerCertVerified, TlsError> {
-        use webpki::{anchor_from_trusted_cert, EndEntityCert, KeyUsage, ALL_VERIFICATION_ALGS};
-        // SEC-01: pin strictly to the last certificate in the chain (offline CA), never "any cert in chain".
-        let pinned = intermediates.last().unwrap_or(end_entity);
-        if !crate::crypto::ct_eq32(&cert_fingerprint(pinned.as_ref()), &self.key_hash) {
-            // self-signed relay cert pinned directly by its own hash (stock simplex
-            // keyHash semantics): the pin IS the certificate, no chain to verify.
-            if crate::crypto::ct_eq32(&cert_fingerprint(end_entity.as_ref()), &self.key_hash) {
-                return Ok(ServerCertVerified::assertion());
+/// Verify a server certificate chain (DER, leaf first) against the pinned offline CA
+/// (the SHA-256 of the CA cert as carried by the smp:// link) and normal TLS rules:
+/// signatures up the chain, validity windows, CA basic constraints, serverAuth EKU on
+/// the leaf. This replaces webpki + rustls' custom verifier now that the whole client
+/// stack is OpenSSL (required for the Finished binding).
+pub fn verify_pinned_chain(chain: &[Vec<u8>], key_hash: &[u8; 32]) -> Result<(), String> {
+    use openssl::x509::store::X509StoreBuilder;
+    use openssl::x509::{X509PurposeId, X509StoreContext, X509};
+    if chain.is_empty() {
+        return Err("peer sent no certificates".into());
+    }
+    let certs: Vec<X509> = chain
+        .iter()
+        .map(|d| X509::from_der(d).map_err(|e| format!("bad certificate DER: {e}")))
+        .collect::<Result<_, _>>()?;
+    // anchor: the certificate whose digest equals the pin (usually the offline CA;
+    // a self-pinned leaf is also accepted)
+    let pin_of = |c: &X509| -> Option<Vec<u8>> {
+        c.digest(openssl::hash::MessageDigest::sha256()).ok().map(|d| d.to_vec())
+    };
+    let anchor_idx = certs
+        .iter()
+        .position(|c| pin_of(c).as_deref() == Some(key_hash))
+        .ok_or_else(|| "pinned CA not present in the presented chain".to_string())?;
+    let mut store = X509StoreBuilder::new().map_err(|e| e.to_string())?;
+    store.set_purpose(X509PurposeId::SSL_SERVER).map_err(|e| e.to_string())?;
+    store.add_cert(certs[anchor_idx].clone()).map_err(|e| e.to_string())?;
+    let store = store.build();
+    // untrusted chain: everything except the leaf; OpenSSL validates the path
+    // from leaf to the trusted anchor (validity, signatures, CA constraints, purpose)
+    let mut untrusted = openssl::stack::Stack::new().map_err(|e| e.to_string())?;
+    for c in certs[1..].iter() {
+        untrusted.push(c.clone()).map_err(|e| e.to_string())?;
+    }
+    let mut ctx = X509StoreContext::new().map_err(|e| e.to_string())?;
+    let outcome = ctx
+        .init(store.as_ref(), &certs[0], &untrusted, |ctx| {
+            match ctx.verify_cert() {
+                Ok(true) => Ok(Ok(())),
+                Ok(false) => Ok(Err(format!(
+                    "certificate verification failed at depth {} (err {:?})",
+                    ctx.error_depth(),
+                    ctx.error()
+                ))),
+                Err(e) => Ok(Err(e.to_string())),
             }
-            return Err(TlsError::InvalidCertificate(rustls::CertificateError::UnknownIssuer));
-        }
-        // Verify the leaf is actually signed by the pinned CA (blocks [evil_leaf, pinned_CA] MITM).
-        let anchor = anchor_from_trusted_cert(pinned)
-            .map_err(|_| TlsError::InvalidCertificate(rustls::CertificateError::UnknownIssuer))?;
-        let ee = EndEntityCert::try_from(end_entity)
-            .map_err(|_| TlsError::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
-        ee.verify_for_usage(
-            ALL_VERIFICATION_ALGS,
-            std::slice::from_ref(&anchor),
-            &[],
-            now,
-            KeyUsage::server_auth(),
-            None,
-            None,
-        )
-        .map_err(|_| TlsError::InvalidCertificate(rustls::CertificateError::UnknownIssuer))?;
-        Ok(ServerCertVerified::assertion())
-    }
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, TlsError> {
-        Err(TlsError::General("tls1.2 disabled".into()))
-    }
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, TlsError> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &rustls::crypto::aws_lc_rs::default_provider().signature_verification_algorithms,
-        )
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        // v0.26: no-SNI public relay may serve an ECDSA/RSA cert — widen schemes
-        vec![
-            SignatureScheme::ED25519,
-            SignatureScheme::ED448,
-            SignatureScheme::ECDSA_NISTP256_SHA256,
-            SignatureScheme::ECDSA_NISTP384_SHA384,
-            SignatureScheme::ECDSA_NISTP521_SHA512,
-            SignatureScheme::RSA_PSS_SHA256,
-            SignatureScheme::RSA_PSS_SHA384,
-            SignatureScheme::RSA_PSS_SHA512,
-            SignatureScheme::RSA_PKCS1_SHA256,
-            SignatureScheme::RSA_PKCS1_SHA384,
-            SignatureScheme::RSA_PKCS1_SHA512,
-        ]
-    }
+        })
+        .map_err(|e| e.to_string())?;
+    outcome
 }
 
-pub fn tls_client_config(key_hash: [u8; 32]) -> std::io::Result<Arc<ClientConfig>> {
-    // v0.26: match simplexmq defaultSupportedParams — CHACHA20-POLY1305 for TLS1.3,
-    // groups X448+X25519 (no-SNI public relay otherwise answers HandshakeFailure)
-    // v0.26: default aws-lc-rs suites work with the public relay (verified via openssl/python:
-    // no-SNI + ALPN smp/1 negotiates TLS_AES_256_GCM_SHA384) — keep provider defaults.
-    let provider = rustls::crypto::aws_lc_rs::default_provider();
-    let mut cfg = ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(PinVerifier { key_hash }))
-        .with_no_client_auth();
-    cfg.alpn_protocols = vec![ALPN_SMP.to_vec()];
-    if std::env::var("SSLKEYLOGFILE").is_ok() {
-        cfg.key_log = Arc::new(rustls::KeyLogFile::new());
+/// Read the peer certificate chain (leaf first) and check it against the pin.
+fn verify_pinned_ssl(ssl: &openssl::ssl::SslRef, key_hash: &[u8; 32]) -> Result<(), String> {
+    let mut ders: Vec<Vec<u8>> = Vec::new();
+    if let Some(leaf) = ssl.peer_certificate() {
+        ders.push(leaf.to_der().map_err(|e| e.to_string())?);
     }
-    Ok(Arc::new(cfg))
+    if let Some(chain) = ssl.peer_cert_chain() {
+        for c in chain.iter() {
+            ders.push(c.to_der().map_err(|e| e.to_string())?);
+        }
+    }
+    verify_pinned_chain(&ders, key_hash)
+}
+
+/// OpenSSL client side of the SMP TLS handshake. Returns the stream and our own
+/// Finished verify_data (the value the SMP peer expects as its session id).
+pub fn openssl_tls_client(
+    tcp: TcpStream,
+    host: &str,
+    with_sni: bool,
+    key_hash: &[u8; 32],
+    alpn: &[u8],
+) -> std::io::Result<(openssl::ssl::SslStream<TcpStream>, Vec<u8>)> {
+    use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion};
+    let io_e = |e: openssl::error::ErrorStack| std::io::Error::new(std::io::ErrorKind::Other, e.to_string());
+    let mut builder = SslConnector::builder(SslMethod::tls_client()).map_err(io_e)?;
+    builder.set_alpn_protos(alpn).map_err(io_e)?;
+    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).map_err(io_e)?;
+    // same suite preference as upstream simplexmq (CHACHA first) → 32-byte Finished
+    builder.set_ciphersuites("TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384").map_err(io_e)?;
+    // The pin IS the trust decision (offline CA hash in the smp:// link); the
+    // chain is verified manually after the handshake by verify_pinned_chain.
+    builder.set_verify(SslVerifyMode::NONE);
+    let connector = builder.build();
+    let mut ssl = openssl::ssl::Ssl::new(connector.context()).map_err(io_e)?;
+    if with_sni {
+        ssl.set_hostname(host).map_err(io_e)?;
+    }
+    ssl.set_connect_state();
+    let mut stream = openssl::ssl::SslStream::new(ssl, tcp).map_err(io_e)?;
+    stream.do_handshake().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    verify_pinned_ssl(stream.ssl(), key_hash).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let mut buf = [0u8; 64];
+    let n = stream.ssl().finished(&mut buf);
+    if n == 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no Finished from TLS stack"));
+    }
+    Ok((stream, buf[..n].to_vec()))
 }
 
 /// Accept a TLS connection (server side). Underlying socket set non-blocking for the pump.
@@ -469,19 +528,13 @@ pub fn connect_tls_sni_alpn(addr: SocketAddr, host: &str, key_hash: [u8; 32], wi
     let tcp = TcpStream::connect(addr)?;
     tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
     tcp.set_write_timeout(Some(std::time::Duration::from_secs(30)))?;
-    let name = if with_sni {
-        ServerName::try_from(host.to_string()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
-    } else {
-        ServerName::try_from("localhost".to_string()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
-    };
-    let mut cfg = tls_client_config(key_hash)?.as_ref().clone();
-    if !with_sni {
-        cfg.enable_sni = false;
-    }
-    cfg.alpn_protocols = alpn.map(|a| vec![a.to_vec()]).unwrap_or_default();
-    let conn = ClientConnection::new(Arc::new(cfg), name).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    let mut stream = StreamOwned::new(conn, tcp);
-    stream.conn.complete_io(&mut stream.sock).map_err(std::io::Error::other)?;
+    let alpn_bytes = alpn.map(|a| {
+        let mut v = Vec::with_capacity(a.len() + 1);
+        v.push(a.len() as u8);
+        v.extend_from_slice(a);
+        v
+    }).unwrap_or_default();
+    let (stream, _finished) = openssl_tls_client(tcp, host, with_sni, &key_hash, &alpn_bytes)?;
     Ok(Box::new(stream))
 }
 
@@ -588,46 +641,15 @@ pub fn derive_session_id_finished(ssl: &openssl::ssl::SslRef) -> Result<Vec<u8>,
     }
 }
 
-/// TLS connect that also completes the handshake and returns a TLS channel binding
-/// (exporter label) for SEC-04 `verify_channel_binding`.
-pub fn connect_tls_sni_bound(addr: SocketAddr, host: &str, key_hash: [u8; 32], with_sni: bool) -> std::io::Result<(BoxStream, [u8; 32])> {
+/// TLS connect that also completes the handshake and returns our own TLS Finished
+/// (used as the SMP session id — the stock Haskell binding).
+pub fn connect_tls_sni_bound(addr: SocketAddr, host: &str, key_hash: [u8; 32], with_sni: bool) -> std::io::Result<(BoxStream, Vec<u8>)> {
     let tcp = TcpStream::connect(addr)?;
     // P1: bounded I/O — a stalled peer must not hang the client forever
     tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
     tcp.set_write_timeout(Some(std::time::Duration::from_secs(30)))?;
-    let name = if with_sni {
-        ServerName::try_from(host.to_string())
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
-    } else {
-        ServerName::try_from("localhost".to_string())
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
-    };
-    let mut cfg = tls_client_config(key_hash)?.as_ref().clone();
-    if !with_sni {
-        cfg.enable_sni = false;
-    }
-    let conn = ClientConnection::new(Arc::new(cfg), name)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    let mut stream = StreamOwned::new(conn, tcp);
-    stream.conn.complete_io(&mut stream.sock).map_err(std::io::Error::other)?;
-    let mut exporter = [0u8; 32];
-    stream
-        .conn
-        .export_keying_material(&mut exporter, b"SimpleX-channel-binding", None)
-        .map_err(std::io::Error::other)?;
-    // rustls cannot expose the TLS 1.3 Finished, so the session id is bound to
-    // the exporter output. See `SessionIdBinding` for the rationale.
-    let binding_vec = derive_session_id(SessionIdBinding::Exporter, &exporter, None)
-        .map_err(std::io::Error::other)?;
-    if binding_vec.len() != 32 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "the channel binding must be 32 bytes",
-        ));
-    }
-    let mut binding = [0u8; 32];
-    binding.copy_from_slice(&binding_vec);
-    Ok((Box::new(stream), binding))
+    let (stream, finished) = openssl_tls_client(tcp, host, with_sni, &key_hash, b"\x05smp/1")?;
+    Ok((Box::new(stream), finished))
 }
 
 /// Connect over plain TCP. Client socket stays blocking.
@@ -712,22 +734,10 @@ pub fn connect_plain_proxy(host: &str, port: u16, proxy: &Socks5Config) -> std::
     Ok(Box::new(tcp))
 }
 
-/// TLS 1.3 through SOCKS5 with remote DNS; SNI still uses `host` (PinVerifier by key_hash).
-pub fn connect_tls_sni_proxy(host: &str, port: u16, key_hash: [u8; 32], with_sni: bool, proxy: &Socks5Config) -> std::io::Result<(BoxStream, [u8; 32])> {
+/// TLS 1.3 through SOCKS5 with remote DNS; SNI still uses `host` (pinned by key_hash).
+pub fn connect_tls_sni_proxy(host: &str, port: u16, key_hash: [u8; 32], with_sni: bool, proxy: &Socks5Config) -> std::io::Result<(BoxStream, Vec<u8>)> {
     let tcp = connect_socks5(proxy, host, port)?;
     tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
     tcp.set_write_timeout(Some(std::time::Duration::from_secs(30)))?;
-    let name = if with_sni {
-        ServerName::try_from(host.to_string()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
-    } else {
-        ServerName::try_from("localhost".to_string()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
-    };
-    let mut cfg = tls_client_config(key_hash)?.as_ref().clone();
-    if !with_sni { cfg.enable_sni = false; }
-    let conn = ClientConnection::new(Arc::new(cfg), name).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    let mut stream = StreamOwned::new(conn, tcp);
-    stream.conn.complete_io(&mut stream.sock).map_err(std::io::Error::other)?;
-    let mut binding = [0u8; 32];
-    stream.conn.export_keying_material(&mut binding, b"SimpleX-channel-binding", None).map_err(std::io::Error::other)?;
-    Ok((Box::new(stream), binding))
+    openssl_tls_client(tcp, host, with_sni, &key_hash, b"\x05smp/1").map(|(s, f)| (Box::new(s) as BoxStream, f))
 }

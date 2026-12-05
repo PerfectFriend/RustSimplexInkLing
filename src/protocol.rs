@@ -12,6 +12,9 @@ use crate::crypto::*;
 use crate::encoding::*;
 
 pub const SMP_VERSION: u16 = 23; // currentServerSMPRelayVersion (server range 15..23)
+/// upstream: transport blocks are encrypted (encryptBlock) once the negotiated
+/// version reaches this value (simplexmq Transport.hs `encryptedBlockSMPVersion`).
+pub const ENCRYPTED_BLOCK_SMP_VERSION: u16 = 11;
 pub const MAX_RCV_MSG_LEN: usize = 16104; // MaxMessageLen(16088) + 16
 
 #[derive(Debug, Clone, PartialEq, Eq)]

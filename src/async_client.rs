@@ -2,8 +2,8 @@
 //!
 //! The module removed in W1 was a facade that only offloaded the *blocking*
 //! `Client` to a worker thread — a promise the crate did not keep. Here every
-//! byte of I/O goes through `tokio::net::TcpStream` and `tokio_rustls`: the
-//! TLS 1.3 handshake, the SMP handshake, the block framing and the strict v23
+//! byte of I/O goes through `tokio::net::TcpStream` and `tokio-openssl`: the
+//! TLS handshake, the SMP handshake, the block framing and the strict v23
 //! encrypted blocks are awaited, never blocking the executor.
 //!
 //! Only the I/O is async. The protocol and crypto layer is shared with the
@@ -11,24 +11,16 @@
 //! so the two clients cannot drift apart on the wire.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio_rustls::client::TlsStream;
-use tokio_rustls::rustls::pki_types::ServerName;
-use tokio_rustls::TlsConnector;
 
 use crate::client::{check_session_binding, verify_channel_binding};
 use crate::crypto::*;
 use crate::encoding::BLOCK_SIZE;
 use crate::protocol::*;
 use crate::sb_chain::{decrypt_block, encrypt_block, strict_keys};
-use crate::transport::{client_hello_block_key, parse_server_hello_key, tls_client_config};
-
-/// The exporter label for the TLS channel binding. Identical to the blocking
-/// client and the server, so both sides derive the same 32 bytes.
-const EXPORTER_LABEL: &[u8] = b"SimpleX-channel-binding";
+use crate::transport::{client_hello_block_key, parse_server_hello_key, verify_pinned_chain};
 
 fn map_e<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
@@ -37,7 +29,7 @@ fn map_e<E: std::fmt::Display>(e: E) -> String {
 /// An async byte stream: plain TCP, or TLS 1.3 over TCP.
 enum Stream {
     Plain(TcpStream),
-    Tls(Box<TlsStream<TcpStream>>),
+    Tls(std::pin::Pin<Box<tokio_openssl::SslStream<TcpStream>>>),
 }
 
 impl Stream {
@@ -62,18 +54,20 @@ impl Stream {
         }
     }
 
-    /// The TLS channel binding (RFC 8446 exporter). `None` on plain TCP.
-    fn exporter(&self) -> Option<[u8; 32]> {
-        match self {
-            Stream::Plain(_) => None,
-            Stream::Tls(s) => {
-                let (_io, conn) = s.get_ref();
-                let mut out = [0u8; 32];
-                conn.export_keying_material(&mut out, EXPORTER_LABEL, None).ok()?;
-                Some(out)
-            }
+}
+
+/// DER-encoded chain of the peer, leaf first (verified independently of OpenSSL's own logic).
+fn peer_ders(ssl: &openssl::ssl::SslRef) -> Result<Vec<Vec<u8>>, String> {
+    let mut ders = Vec::new();
+    if let Some(leaf) = ssl.peer_certificate() {
+        ders.push(leaf.to_der().map_err(|e| e.to_string())?);
+    }
+    if let Some(chain) = ssl.peer_cert_chain() {
+        for c in chain.iter() {
+            ders.push(c.to_der().map_err(|e| e.to_string())?);
         }
     }
+    Ok(ders)
 }
 
 /// Read one full SMP block. A block is always `BLOCK_SIZE` bytes on the wire.
@@ -180,9 +174,9 @@ impl AsyncSmpClient {
 
     /// Connect over TLS 1.3 and run the SMP handshake.
     ///
-    /// The router is pinned by its key hash (the same `PinVerifier` the
-    /// blocking client uses): a peer presenting another offline CA is
-    /// rejected during the handshake. `with_sni=false` omits SNI, which is
+    /// The router is pinned by its key hash (same `verify_pinned_chain` as the
+    /// blocking client): a peer presenting another offline CA is rejected
+    /// right after the TLS handshake. `with_sni=false` omits SNI, which is
     /// what the public relays need to route the connection to the SMP vhost.
     pub async fn connect_tls(
         addr: SocketAddr,
@@ -191,20 +185,37 @@ impl AsyncSmpClient {
         with_sni: bool,
     ) -> Result<Self, String> {
         let tcp = TcpStream::connect(addr).await.map_err(map_e)?;
-        let name = if with_sni {
-            ServerName::try_from(host.to_string()).map_err(map_e)?
-        } else {
-            ServerName::try_from("localhost".to_string()).map_err(map_e)?
-        };
-        let mut cfg = tls_client_config(key_hash).map_err(map_e)?.as_ref().clone();
-        if !with_sni {
-            cfg.enable_sni = false;
+        let mut builder = openssl::ssl::SslConnector::builder(openssl::ssl::SslMethod::tls_client())
+            .map_err(map_e)?;
+        builder.set_alpn_protos(b"\x05smp/1").map_err(map_e)?;
+        builder.set_min_proto_version(Some(openssl::ssl::SslVersion::TLS1_2)).map_err(map_e)?;
+        builder.set_ciphersuites("TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384").map_err(map_e)?;
+        // pinned chain verified after the handshake (see verify_pinned_chain)
+        builder.set_verify(openssl::ssl::SslVerifyMode::NONE);
+        let connector = builder.build();
+        let mut ssl = openssl::ssl::Ssl::new(connector.context()).map_err(map_e)?;
+        if with_sni {
+            ssl.set_hostname(host).map_err(map_e)?;
         }
-        let connector = TlsConnector::from(Arc::new(cfg));
-        let tls = connector.connect(name, tcp).await.map_err(map_e)?;
-        let mut stream = Stream::Tls(Box::new(tls));
-        let binding = stream.exporter();
-        let (sid, eph, eph_priv, neg_v) = handshake(&mut stream, &key_hash, binding.as_ref().map(|b| &b[..])).await?;
+        let tls = Box::pin(tokio_openssl::SslStream::new(ssl, tcp).map_err(map_e)?);
+        let mut stream = Stream::Tls(tls);
+        if let Stream::Tls(s) = &mut stream {
+            s.as_mut().connect().await.map_err(map_e)?;
+            let ders = peer_ders(s.ssl())?;
+            verify_pinned_chain(&ders, &key_hash)?;
+        }
+        let finished = match &stream {
+            Stream::Tls(s) => {
+                let mut buf = [0u8; 64];
+                let n = s.ssl().finished(&mut buf);
+                if n == 0 {
+                    return Err("TLS stack exposed no Finished message".to_string());
+                }
+                Some(buf[..n].to_vec())
+            }
+            Stream::Plain(_) => None,
+        };
+        let (sid, eph, eph_priv, neg_v) = handshake(&mut stream, &key_hash, finished.as_deref()).await?;
         Ok(AsyncSmpClient {
             stream: Some(stream),
             host: host.to_string(),
@@ -247,12 +258,23 @@ impl AsyncSmpClient {
     /// The flag is explicit: it is a property of this connection, never read
     /// from the process environment.
     pub fn maybe_enable_strict(&mut self, strict: bool) -> Result<(), String> {
-        if !strict {
+        // upstream parity: block encryption is mandatory at negotiated v >= 11
+        // (encryptedBlockSMPVersion). SMP_STRICT=0 disables the auto-enable for debugging.
+        let auto = self.negotiated_version.map(|v| v >= crate::protocol::ENCRYPTED_BLOCK_SMP_VERSION).unwrap_or(false)
+            && std::env::var("SMP_STRICT").as_deref() != Ok("0");
+        if !strict && !auto {
             return Ok(());
         }
-        if let (Some(p), Some(srv)) = (self.eph_priv, self.server_eph_pub) {
-            let secret = x25519_dh_checked(&p.into(), &x25519_public(srv))?;
-            self.enable_strict(&secret);
+        match (self.eph_priv, self.server_eph_pub) {
+            (Some(p), Some(srv)) => {
+                let secret = x25519_dh_checked(&p.into(), &x25519_public(srv))?;
+                self.enable_strict(&secret);
+            }
+            _ => {
+                if strict {
+                    return Err("strict mode: missing DH secret".into());
+                }
+            }
         }
         Ok(())
     }

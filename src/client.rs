@@ -140,12 +140,24 @@ impl Client {
     /// U-07: returns Err on a non-contributory server key — strict mode must fail
     /// closed, never silently stay plaintext.
     pub fn maybe_enable_strict(&mut self, strict: bool) -> Result<(), String> {
-        if !strict {
+        // upstream parity: block encryption is mandatory at negotiated v >= 11
+        // (encryptedBlockSMPVersion). SMP_STRICT=0 disables the auto-enable for debugging.
+        let auto = self.negotiated_version.map(|v| v >= crate::protocol::ENCRYPTED_BLOCK_SMP_VERSION).unwrap_or(false)
+            && std::env::var("SMP_STRICT").as_deref() != Ok("0");
+        if !strict && !auto {
             return Ok(());
         }
-        if let (Some(p), Some(srv)) = (self.eph_priv, self.server_eph_pub) {
-            let secret = x25519_dh_checked(&p.into(), &x25519_public(srv))?;
-            self.enable_strict(&secret);
+        match (self.eph_priv, self.server_eph_pub) {
+            (Some(p), Some(srv)) => {
+                let secret = x25519_dh_checked(&p.into(), &x25519_public(srv))?;
+                self.enable_strict(&secret);
+            }
+            _ => {
+                if strict {
+                    return Err("strict mode: missing DH secret — refusing plaintext".into());
+                }
+                // upstream leaves the connection unencrypted when the server sent no auth key
+            }
         }
         Ok(())
     }
@@ -172,7 +184,7 @@ impl Client {
         strict: bool,
     ) -> ClResult<Client> {
         let (mut s, binding) = crate::transport::connect_tls_sni_bound(addr, host, key_hash, with_sni).map_err(map_e)?;
-        let (sid, eph, eph_priv, neg_v) = Self::handshake(&mut s, &key_hash, Some(&binding))?;
+        let (sid, eph, eph_priv, neg_v) = Self::handshake(&mut s, &key_hash, Some(binding.as_slice()))?;
         { let mut c = Client { stream: s, session_id: sid, strict_snd: None, strict_rcv: None, server_key_hash: key_hash.to_vec(), server_eph_pub: eph, negotiated_version: neg_v, eph_priv: Some(eph_priv), pending: Vec::new() }; c.maybe_enable_strict(strict)?; Ok(c) }
     }
 

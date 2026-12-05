@@ -57,7 +57,7 @@ required-features = ["v71-probes"]
 
 [features]
 default = []
-v71-probes = ["dep:openssl", "dep:tokio-openssl"]
+v71-probes = []
 # Debug-only raw block dump (SMP_DUMP_RAW) — off in every shipped build.
 debug-dump = []
 # FFI facade: uniffi scaffolding + the vendored uniffi-bindgen CLI (W5).
@@ -98,8 +98,11 @@ bytes = "1"
 sha3 = "0.10"
 sntrup761 = "0.4"
 zeroize = { version = "1", features = ["derive"] }
-openssl = { version = "0.10.82", optional = true }
-tokio-openssl = { version = "0.6.5", optional = true }
+# Native TLS for the SMP/SMB binding: the SMP session id must equal the peer's
+# TLS Finished (stock Haskell behavior), and rustls 0.23 exposes neither its own
+# nor the peer's Finished. openssl gives us both via SSL_get_finished / SSL_get_peer_finished.
+openssl = "0.10.82"
+tokio-openssl = "0.6.5"
 
 [profile.release]
 opt-level = 2

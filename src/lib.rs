@@ -37,6 +37,7 @@ pub mod proxy;
 pub mod reconnect;
 pub mod onion;
 pub mod server;
+pub mod smp_tls;
 pub mod store;
 pub mod transport;
 pub mod xftp;

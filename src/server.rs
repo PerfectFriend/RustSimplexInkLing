@@ -921,26 +921,12 @@ pub fn handle_conn(
     let mut tls_binding: Option<Vec<u8>> = None;
     let mut stream: BoxStream = match mode {
         Mode::Plain => Box::new(tcp),
-        Mode::Tls(cfg) => {
-            let mut so = rustls::StreamOwned::new(
-                rustls::ServerConnection::new(cfg.clone()).map_err(io_err)?,
-                tcp,
-            );
-            // complete the TLS 1.3 handshake BEFORE the SMP server hello, so that
-            // sessionId can be bound to the TLS session
-            so.conn.complete_io(&mut so.sock).map_err(io_err)?;
-            let mut exporter = [0u8; 32];
-            so.conn
-                .export_keying_material(&mut exporter, b"SimpleX-channel-binding", None)
-                .map_err(io_err)?;
-            // rustls cannot expose the TLS 1.3 Finished verify_data that upstream
-            // uses as its channel binding, so the session id is bound to the
-            // exporter output instead. See `SessionIdBinding`.
-            tls_binding = Some(
-                derive_session_id(SessionIdBinding::Exporter, &exporter, None)
-                    .map_err(io_err)?,
-            );
-            Box::new(so)
+        Mode::Tls(st) => {
+            // OpenSSL TLS 1.3 accept; the SMP session id is the client's TLS Finished
+            // verify_data (RFC 5929 tls-unique semantics, as in upstream simplexmq).
+            let (stream, peer_finished) = st.accept(tcp).map_err(io_err)?;
+            tls_binding = Some(peer_finished);
+            Box::new(stream)
         }
     };
     // in TLS mode sessionId = TLS channel binding; in plain mode it stays empty
@@ -954,7 +940,10 @@ pub fn handle_conn(
     // per-engine stable ephemeral X25519 key (authPubKey in server hello)
     let eph = x25519_from_secret(st.lock().unwrap_or_else(|e| e.into_inner()).eph_secret);
     let eph_pub = eph.public.to_bytes();
-    let hello = server_hello_block_key(SMP_VERSION, SMP_VERSION, &session_id, Some(&eph_pub)).map_err(io_err)?;
+    let hello = match mode {
+        Mode::Tls(st) => server_hello_stock_block(SMP_MIN_VERSION, SMP_VERSION, &session_id, &st.leaf_der, &st.ca_der, &eph_pub, &st.online_key_pkcs8).map_err(io_err)?,
+        Mode::Plain => server_hello_block_key(SMP_VERSION, SMP_VERSION, &session_id, Some(&eph_pub)).map_err(io_err)?,
+    };
     write_block(&mut stream, &hello)?;
     let ch = read_block(&mut stream)?;
     let (v, _kh, _proxy, client_auth) = parse_client_hello_key(&ch).map_err(io_err)?;
@@ -971,8 +960,12 @@ pub fn handle_conn(
         last_proxy: std::sync::Arc::new(std::sync::Mutex::new(None)),
         allow_local_proxy,
     };
-    // strict v23 transport encryption (encryptBlock) — enabled only when client sent authPubKey
-    let (mut s_snd, mut s_rcv) = if strict {
+    // strict v23 transport encryption (encryptBlock): upstream makes it mandatory
+    // at negotiated v >= 11 when the client sent authPubKey; strict=true forces it.
+    let auto_strict = v >= ENCRYPTED_BLOCK_SMP_VERSION
+        && ctx.sess_secret.is_some()
+        && std::env::var("SMP_STRICT").as_deref() != Ok("0");
+    let (mut s_snd, mut s_rcv) = if strict || auto_strict {
         // U-11/F-13: with strict=true the connection must fail CLOSED — a missing
         // authPubKey or a key-derivation error is a hard error, never a silent
         // downgrade to plaintext transport.
@@ -1130,7 +1123,7 @@ pub fn handle_conn(
 #[derive(Clone)]
 pub enum Mode {
     Plain,
-    Tls(Arc<rustls::ServerConfig>),
+    Tls(Arc<crate::smp_tls::SmpTlsServer>),
 }
 
 /// Operational counters for the ops endpoint. Cheap atomics; no locks.
@@ -1290,11 +1283,11 @@ impl Engine {
             }
             None => (new_state(), RouterIdentity::generate(host)?),
         };
-        let cfg = tls_server_config(&id).map_err(|e| e.to_string())?;
+        let tls = crate::smp_tls::SmpTlsServer::from_identity(&id)?;
         Ok(Engine {
             listener,
             state,
-            mode: Mode::Tls(Arc::new((*cfg).clone())),
+            mode: Mode::Tls(Arc::new(tls)),
             identity: Some(id),
             host: host.to_string(),
             shutdown: Arc::new(AtomicBool::new(false)),

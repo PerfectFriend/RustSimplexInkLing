@@ -1,24 +1,12 @@
-//! Task 3.3 (G4) — the upstream-compatible TLS 1.3 Finished channel binding.
+//! G4 — the upstream-compatible TLS 1.3 Finished channel binding.
 //!
 //! Upstream (simplexmq on hs-tls) binds the SMP session id to the TLS 1.3
 //! Finished verify_data: the server sets `sessionId = getPeerFinished` (the
 //! CLIENT's Finished) and the client aborts unless the server's session id
 //! equals its own `getFinished`.
 //!
-//! rustls 0.23 does not expose the Finished verify_data — the value only lives
-//! inside the handshake state machine, and RFC 8446's exporter has no label
-//! that reproduces it. The rustls path therefore binds the session id to the
-//! exporter output instead: the same 32-byte, symmetric, transcript-bound
-//! property, but NOT byte-equal to upstream's `tlsUnique`.
-//!
-//! These tests pin both facts:
-//!
-//!   1. the Finished binding is implementable and symmetric — with openssl on
-//!      both ends the client's own Finished equals the server's view of it;
-//!   2. the rustls exporter output is NOT the TLS Finished, so a rustls server's
-//!      session id is not byte-compatible with upstream.
-
-#![cfg(feature = "v71-probes")]
+//! The crate is now on OpenSSL on both ends (rustls 0.23 cannot expose the
+//! Finished verify_data), so the binding is byte-compatible with upstream.
 
 use std::net::{TcpListener, TcpStream};
 
@@ -116,11 +104,10 @@ fn openssl_finished_is_the_upstream_channel_binding() {
     );
 }
 
-/// The rustls path binds the session id to the RFC 8446 exporter output, which
-/// is NOT the TLS Finished — so a rustls server's session id is not
-/// byte-compatible with upstream's `tlsUnique`.
+/// The server's session id must be the client's TLS Finished verify_data,
+/// exactly as upstream simplexmq emits it (byte-compatible with `tlsUnique`).
 #[test]
-fn rustls_exporter_is_not_the_tls_finished() {
+fn server_session_id_is_the_client_tls_finished() {
     let e = Engine::bind_tls("127.0.0.1:0", "127.0.0.1").unwrap();
     let (addr, _st, _sd, _h) = spawn_engine(e);
 
@@ -135,8 +122,8 @@ fn rustls_exporter_is_not_the_tls_finished() {
 
     assert_eq!(finished.len(), 32);
     assert_eq!(sid.len(), 32);
-    assert_ne!(
+    assert_eq!(
         sid, finished,
-        "the rustls session id is the exporter output, not the TLS Finished"
+        "the server's session id must be the client's TLS Finished (upstream semantics)"
     );
 }
