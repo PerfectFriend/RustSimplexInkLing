@@ -20,7 +20,7 @@ use crate::client::Client;
 use crate::crypto::{cb_nonce, random_bytes, secretbox_decrypt, secretbox_encrypt, spki_x25519, x25519_dh_checked, x25519_from_secret, x25519_keypair, x25519_public, Ed25519Keypair};
 use crate::encoding::{pad, unpad};
 use crate::protocol::{
-    auth_sign, decode_block, decode_block_raw, decode_transmission, encode_block, encode_block_raw,
+    auth_sign, decode_block_raw, decode_transmission, encode_block_raw,
     encode_command, encode_transmission, parse_broker, BrokerMsg, Command, Transmission, SMP_VERSION,
 };
 use crate::proxy::{reverse_nonce, PROXIED_T_LEN};
@@ -163,8 +163,7 @@ pub fn onion_request_with(
 
     // the outermost block [Proxy{R2}, Pfwd{enc_0}] goes straight to R1; Proxy sets
     // last_proxy before Pfwd runs, so the empty entity_id resolves correctly
-    let blk = encode_block(&wires).map_err(|e| e.to_string())?;
-    entry.write_raw_block(&blk)?;
+    entry.write_wires_block(&wires).map_err(|e| e.to_string())?;
     // responses may span several blocks (PKEY + large PRES); read until a PRES arrives
     let mut queue: Vec<BrokerMsg> = Vec::new();
     let mut got_pres = false;
@@ -172,8 +171,7 @@ pub fn onion_request_with(
         if got_pres {
             break;
         }
-        let resp_block = entry.read_raw_block()?;
-        let resp_wires = decode_block(&resp_block).map_err(|e| e.to_string())?;
+        let resp_wires = entry.read_wires_block().map_err(|e| e.to_string())?;
         for w in &resp_wires {
             let t = decode_transmission(w).map_err(|e| e.to_string())?;
             let bm = parse_broker(&t.command).map_err(|e| e.to_string())?;

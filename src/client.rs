@@ -89,7 +89,7 @@ impl Client {
         write_block(stream, &ch).map_err(map_e)?;
         let eph = auth_spki.and_then(|der| parse_spki(&der).ok()).map(|(_a, raw)| raw);
         if std::env::var("SMP_DEBUG").is_ok() {
-            eprintln!("DBG hs: server eph parsed={} strict_will_enable={}", eph.is_some(), eph.is_some() && std::env::var("SMP_STRICT").as_deref() == Ok("1"));
+            eprintln!("DBG hs: server eph parsed={} negotiated={negotiated}", eph.is_some());
         }
         Ok((sid, eph, eph_priv, Some(negotiated)))
     }
@@ -302,14 +302,27 @@ impl Client {
         )
     }
 
-    /// Write one raw 16384-byte block (used by onion routing to send a nested [Proxy, Pfwd] block).
-    pub fn write_raw_block(&mut self, block: &[u8]) -> ClResult<()> {
-        crate::transport::write_block(&mut self.stream, block).map_err(map_e)
+    /// Write one block carrying `wires`, encrypted iff this connection has strict keys.
+    /// Used by onion routing, which builds its own transmissions.
+    pub fn write_wires_block(&mut self, wires: &[Vec<u8>]) -> ClResult<()> {
+        if let Some(snd) = self.strict_snd.as_mut() {
+            let raw = encode_block_raw(wires).map_err(map_e)?;
+            write_block_encrypted(&mut self.stream, snd, &raw).map_err(map_e)
+        } else {
+            let blk = encode_block(wires).map_err(map_e)?;
+            write_block(&mut self.stream, &blk).map_err(map_e)
+        }
     }
 
-    /// Read one raw 16384-byte block.
-    pub fn read_raw_block(&mut self) -> ClResult<Vec<u8>> {
-        crate::transport::read_block(&mut self.stream).map_err(map_e)
+    /// Read one block and return its wire transmissions, decrypting iff strict keys are set.
+    pub fn read_wires_block(&mut self) -> ClResult<Vec<Vec<u8>>> {
+        if let Some(rcv) = self.strict_rcv.as_mut() {
+            let rb = read_block_encrypted(&mut self.stream, rcv).map_err(map_e)?;
+            decode_block_raw(&rb).map_err(map_e)
+        } else {
+            let rb = read_block(&mut self.stream).map_err(map_e)?;
+            decode_block(&rb).map_err(map_e)
+        }
     }
 
     /// Read one block of broker messages. Drains diverted pushes (see `pending`) first,
@@ -411,8 +424,13 @@ impl Client {
             command: encode_command(&pfwd_cmd).map_err(map_e)?,
         };
         let pwire = encode_transmission(&pt).map_err(map_e)?;
-        let blk = encode_block(&[pwire]).map_err(map_e)?;
-        write_block(&mut self.stream, &blk).map_err(map_e)?;
+        if let Some(snd) = self.strict_snd.as_mut() {
+            let raw = encode_block_raw(&[pwire]).map_err(map_e)?;
+            write_block_encrypted(&mut self.stream, snd, &raw).map_err(map_e)?;
+        } else {
+            let blk = encode_block(&[pwire]).map_err(map_e)?;
+            write_block(&mut self.stream, &blk).map_err(map_e)?;
+        }
         let msgs = self.recv_block()?;
         for m in &msgs {
             if let BrokerMsg::Pres { enc } = m {

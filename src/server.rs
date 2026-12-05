@@ -314,7 +314,13 @@ fn dispatch(
 ) -> Vec<Transmission> {
     let cmd = match parse_command(&t.command) {
         Ok(c) => c,
-        Err(e) => return vec![err_np!(t.corr_id.clone(), t.entity_id.clone(), &format!("CMD {e}"))],
+        Err(e) => {
+            if std::env::var_os("SMP_DEBUG").is_some() {
+                let head: String = String::from_utf8_lossy(&t.command[..t.command.len().min(32)]).chars().map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '.' }).collect();
+                if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] PARSE FAIL: {e} cmd={head:?}"); }
+            }
+            return vec![err_np!(t.corr_id.clone(), t.entity_id.clone(), &format!("CMD {e}"))]
+        }
     };
     let mutating = matches!(
         cmd,
@@ -772,7 +778,7 @@ fn dispatch_cmd(
                     *ctx.last_proxy.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy_id.clone());
                     vec![resp_np!(t.corr_id.clone(), vec![], pkey)]
                 }
-                Err(e) => vec![err_np!(t.corr_id.clone(), vec![], &format!("PROXY {e}"))],
+                Err(e) => { if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[proxy] open failed: {e}"); } vec![err_np!(t.corr_id.clone(), vec![], &format!("PROXY {e}"))] }
             }
         }
         Command::Pfwd { version, command_key, enc } => {
@@ -784,7 +790,11 @@ fn dispatch_cmd(
                 t.entity_id.clone()
             };
             let conn = lock_state(st).proxies.get(&proxy_id).cloned();
+            if std::env::var_os("SMP_DEBUG").is_some() {
+                eprintln!("[engine] pfwd: proxy_id_len={} conn_found={}", proxy_id.len(), conn.is_some());
+            }
             let Some(conn) = conn else {
+                if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[proxy] pfwd: no proxy session for id {proxy_id:?}"); }
                 return vec![err_np!(t.corr_id.clone(), proxy_id, "NO_AUTH")];
             };
             match crate::proxy::relay_pfwd(&conn, &t.corr_id, version, &command_key, &enc) {
@@ -947,6 +957,9 @@ pub fn handle_conn(
     write_block(&mut stream, &hello)?;
     let ch = read_block(&mut stream)?;
     let (v, _kh, _proxy, client_auth) = parse_client_hello_key(&ch).map_err(io_err)?;
+    if std::env::var_os("SMP_DEBUG").is_some() {
+        if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] client hello: v={v} proxy={_proxy} auth={}", client_auth.is_some()); }
+    }
     if v != SMP_VERSION {
         return Err(io_err(format!("version {v} != {SMP_VERSION}")));
     }
@@ -964,6 +977,9 @@ pub fn handle_conn(
     // at negotiated v >= 11 when the client sent authPubKey.
     // strict: Some(true) forces on, Some(false) forces off, None = auto (v >= 11 + auth key).
     let enabled = strict.unwrap_or(v >= ENCRYPTED_BLOCK_SMP_VERSION);
+    if std::env::var_os("SMP_DEBUG").is_some() {
+        if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] strict eval: strict={:?} v={} enabled={} sess_secret={} hk_len={}", strict, v, enabled, ctx.sess_secret.is_some(), session_id.len()); }
+    }
     let (mut s_snd, mut s_rcv) = if enabled {
         // U-11/F-13: with strict forced on the connection must fail CLOSED — a missing
         // authPubKey or a key-derivation error is a hard error, never a silent
@@ -1025,20 +1041,27 @@ pub fn handle_conn(
                 if rpos == BLOCK_SIZE {
                     let wires = if let Some(k) = s_rcv.as_mut() {
                         match decrypt_block(k, &rbuf) {
-                            Ok((nk, content)) => { *k = nk; match decode_block_raw(&content) { Ok(w) => w, Err(_) => { rpos = 0; continue; } } }
-                            Err(_) => { rpos = 0; continue; }
+                            Ok((nk, content)) => { *k = nk; match decode_block_raw(&content) { Ok(w) => w, Err(e) => { if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] block decrypted but decode_block_raw failed: {e}"); } rpos = 0; continue; } } }
+                            Err(e) => { if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] BLOCK DECRYPT FAILED: {e}"); } rpos = 0; continue; }
                         }
                     } else {
                         match decode_block(&rbuf) { Ok(w) => w, Err(_) => { rpos = 0; continue; } }
                     };
                     let mut responses: Vec<Vec<u8>> = Vec::new();
+                    if std::env::var_os("SMP_DEBUG").is_some() {
+                        eprintln!("[engine] block: {} wire(s), lens {:?}", wires.len(), wires.iter().map(|w| w.len()).collect::<Vec<_>>());
+                    }
                     for w in &wires {
                         let t = match decode_transmission(w) {
                             Ok(t) => t,
-                            Err(_) => continue,
+                            Err(e) => { if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] decode_transmission failed: {e}"); } continue; }
                         };
                         // v0.18 robustness: a malformed command must never kill the
                         // connection — a panic inside dispatch becomes ERR INTERNAL.
+                        if std::env::var_os("SMP_DEBUG").is_some() {
+                            let head: String = String::from_utf8_lossy(&t.command[..t.command.len().min(24)]).chars().map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '.' }).collect();
+                            if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[engine] dispatch cmd={head:?} ent_len={}", t.entity_id.len()); }
+                        }
                         let dispatched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             dispatch(&t, &st, &session_id, &tx, &ctx)
                         }));
@@ -1050,7 +1073,11 @@ pub fn handle_conn(
                                     }
                                 }
                             }
-                            Err(_) => {
+                            Err(pe) => {
+                                if std::env::var_os("SMP_DEBUG").is_some() {
+                                    let msg = pe.downcast_ref::<String>().cloned().or_else(|| pe.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "<non-string payload>".to_string());
+                                    eprintln!("[engine] PANIC in dispatch: {msg}");
+                                }
                                 if let Ok(enc) = encode_transmission(
                                     &err_resp(t.corr_id.clone(), t.entity_id.clone(), "INTERNAL").unwrap_or_else(|_| {
                                         // err_resp is infallible for reasonable sizes; fall back to empty

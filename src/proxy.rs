@@ -34,6 +34,10 @@ pub struct ProxyConn {
     pub dest_session_pub: [u8; 32], // raw X25519 pub of dest (for PKEY cert_key)
     pub v_min: u16,
     pub v_max: u16,
+    /// Chain keys for SMP block encryption toward the destination (v >= 11).
+    /// `None` = plaintext peer (e.g. SMP_STRICT=0 test harnesses).
+    snd_ck: Option<[u8; 32]>,
+    rcv_ck: Option<[u8; 32]>,
 }
 
 pub type ProxyMap = std::collections::HashMap<Vec<u8>, Arc<Mutex<ProxyConn>>>;
@@ -60,6 +64,7 @@ pub fn open_proxy_session(dest_host: &str, dest_port: u16, dest_key_hash: &[u8])
     let eph = x25519_keypair();
     let neg_v = crate::transport::negotiate_version(v_min, v_max, SMP_VERSION, SMP_VERSION)
         .ok_or_else(|| format!("no common SMP version (destination {v_min}..{v_max}, us {SMP_VERSION})"))?;
+    if std::env::var_os("SMP_DEBUG").is_some() { eprintln!("[proxy] dest hello ok sid_len={} neg_v={neg_v} dest_sid_len={}", dest_sid.len(), dest_sid.len()); }
     let ch = client_hello_block_key(neg_v, dest_key_hash, true, Some(spki_x25519(&eph.public.to_bytes())))
         .map_err(|e| e.to_string())?;
     write_block(&mut stream, &ch).map_err(|e| e.to_string())?;
@@ -68,7 +73,18 @@ pub fn open_proxy_session(dest_host: &str, dest_port: u16, dest_key_hash: &[u8])
         .as_slice()
         .try_into()
         .map_err(|_| "proxy dest: bad session pubkey length".to_string())?;
-    Ok(ProxyConn { stream, sess_secret, dest_session_id: dest_sid, dest_session_pub: dest_pub, v_min, v_max })
+    // Upstream behavior: at negotiated v >= 11 blocks on this connection must be
+    // encrypted. Mirror the engine/client tri-state: SMP_STRICT=0 forces plaintext
+    // (test harnesses), unset/1 encrypts. Fail closed if keys can't be derived.
+    let encrypt =
+        neg_v >= crate::protocol::ENCRYPTED_BLOCK_SMP_VERSION && crate::protocol::strict_env_override() != Some(false);
+    let (snd_ck, rcv_ck) = if encrypt {
+        let (s, r) = crate::sb_chain::strict_keys(&dest_sid, &sess_secret, true).map_err(|e| e.to_string())?;
+        (Some(s), Some(r))
+    } else {
+        (None, None)
+    };
+    Ok(ProxyConn { stream, sess_secret, dest_session_id: dest_sid, dest_session_pub: dest_pub, v_min, v_max, snd_ck, rcv_ck })
 }
 
 /// Error code returned when a forwarded payload carries more than one
@@ -113,6 +129,11 @@ pub fn check_forwarded_transmissions(wires: &[Vec<u8>]) -> Result<(), &'static s
 /// Proxy router: handle PFWD — wrap the client-encrypted transmission into RFWD and relay.
 /// Returns the client-encrypted response (PRES payload).
 pub fn relay_pfwd(conn: &Arc<Mutex<ProxyConn>>, pfwd_corr: &[u8], version: u16, command_key: &[u8], client_enc: &[u8]) -> Result<Vec<u8>, String> {
+    let dbg = std::env::var_os("SMP_DEBUG").is_some();
+    if dbg {
+        let (s, r) = { let g = conn.lock().unwrap_or_else(|e| e.into_inner()); (g.snd_ck.is_some(), g.rcv_ck.is_some()) };
+        eprintln!("[relay] enter strict_snd={s} strict_rcv={r}");
+    }
     let mut g = conn.lock().unwrap_or_else(|e| e.into_inner());
     let rfwd_corr = random_bytes(24);
     let mut fwd = Vec::new();
@@ -127,11 +148,31 @@ pub fn relay_pfwd(conn: &Arc<Mutex<ProxyConn>>, pfwd_corr: &[u8], version: u16, 
     cmd.extend_from_slice(&outer);
     let t = Transmission { authenticator: vec![], corr_id: rfwd_corr.clone(), entity_id: vec![], command: cmd };
     let wire = encode_transmission(&t).map_err(|e| e.to_string())?;
-    let blk = encode_block(&[wire]).map_err(|e| e.to_string())?;
-    write_block(&mut g.stream, &blk).map_err(|e| e.to_string())?;
+    let ProxyConn { stream, snd_ck, rcv_ck, .. } = &mut *g;
+    match snd_ck {
+        Some(ck) => {
+            let raw = encode_block_raw(&[wire.clone()]).map_err(|e| e.to_string())?;
+            let mut ck = *ck;
+            crate::sb_chain::write_block_encrypted(stream, &mut ck, &raw).map_err(|e| e.to_string())?;
+            *snd_ck = Some(ck);
+        }
+        None => {
+            let blk = encode_block(&[wire]).map_err(|e| e.to_string())?;
+            write_block(stream, &blk).map_err(|e| e.to_string())?;
+        }
+    }
+    if dbg { eprintln!("[relay] RFWD sent, waiting for RRES"); }
     // read RRES
-    let rb = read_block(&mut g.stream).map_err(|e| e.to_string())?;
-    let wires = decode_block(&rb).map_err(|e| e.to_string())?;
+    let rb = match rcv_ck.take() {
+        Some(mut ck) => {
+            let pt = crate::sb_chain::read_block_encrypted(stream, &mut ck).map_err(|e| e.to_string())?;
+            *rcv_ck = Some(ck);
+            pt
+        }
+        None => read_block(stream).map_err(|e| e.to_string())?,
+    };
+    let wires = if rcv_ck.is_some() { decode_block_raw(&rb).map_err(|e| e.to_string())? } else { decode_block(&rb).map_err(|e| e.to_string())? };
+    if dbg { eprintln!("[relay] got {} wire(s) in RRES block", wires.len()); }
     for w in &wires {
         let rt = decode_transmission(w).map_err(|e| e.to_string())?;
         if let Ok(BrokerMsg::Rres { enc }) = parse_broker(&rt.command) {
