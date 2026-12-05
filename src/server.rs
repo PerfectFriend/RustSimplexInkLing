@@ -910,7 +910,7 @@ pub fn handle_conn(
     tcp: std::net::TcpStream,
     mode: &Mode,
     st: Arc<Mutex<ServerState>>,
-    strict: bool,
+    strict: Option<bool>,
     allow_local_proxy: bool,
 ) -> std::io::Result<()> {
     let ctrl = tcp.try_clone()?;
@@ -961,20 +961,25 @@ pub fn handle_conn(
         allow_local_proxy,
     };
     // strict v23 transport encryption (encryptBlock): upstream makes it mandatory
-    // at negotiated v >= 11 when the client sent authPubKey; strict=true forces it.
-    let auto_strict = v >= ENCRYPTED_BLOCK_SMP_VERSION
-        && ctx.sess_secret.is_some()
-        && std::env::var("SMP_STRICT").as_deref() != Ok("0");
-    let (mut s_snd, mut s_rcv) = if strict || auto_strict {
-        // U-11/F-13: with strict=true the connection must fail CLOSED — a missing
+    // at negotiated v >= 11 when the client sent authPubKey.
+    // strict: Some(true) forces on, Some(false) forces off, None = auto (v >= 11 + auth key).
+    let enabled = strict.unwrap_or(v >= ENCRYPTED_BLOCK_SMP_VERSION);
+    let (mut s_snd, mut s_rcv) = if enabled {
+        // U-11/F-13: with strict forced on the connection must fail CLOSED — a missing
         // authPubKey or a key-derivation error is a hard error, never a silent
-        // downgrade to plaintext transport.
+        // downgrade to plaintext transport. (Auto mode with no auth key stays plaintext,
+        // matching upstream.)
         match ctx.sess_secret {
             Some(sec) => match strict_keys(&session_id, &sec, false) {
                 Ok((a, b)) => (Some(a), Some(b)),
                 Err(e) => return Err(io_err(format!("strict mode: key derivation failed: {e}"))),
             },
-            None => return Err(io_err("strict mode: client sent no authPubKey — refusing plaintext connection")),
+            None => {
+                if strict == Some(true) {
+                    return Err(io_err("strict mode: client sent no authPubKey — refusing plaintext connection"));
+                }
+                (None, None)
+            }
         }
     } else { (None, None) };
     // --- phase 2: poll pump ---
@@ -1158,12 +1163,14 @@ pub struct Engine {
     pub identity: Option<RouterIdentity>,
     pub host: String,
     pub shutdown: Arc<AtomicBool>,
-    /// Enable strict v23 transport block encryption for accepted connections.
+    /// Transport block encryption policy for accepted connections.
     ///
-    /// This is a per-engine property: it is set once at bind time and never read
-    /// from the process environment. The `SMP_STRICT` variable is only consulted
-    /// by the binaries as a default for this flag.
-    pub strict: bool,
+    /// This is a per-engine property, set once at bind time: `Some(true)` forces
+    /// on, `Some(false)` forces off, `None` (the default) applies the upstream
+    /// rule — encryption is mandatory once the negotiated SMP version is >= 11.
+    /// The `SMP_STRICT` env var is only consulted once at bind time as the
+    /// process-wide default (`1` = force on, `0` = force off).
+    pub strict: Option<bool>,
     /// Allow proxying to local/private destinations (SSRF guard opt-in).
     ///
     /// Per-engine for the same reason as `strict`: the previous implementation
@@ -1186,14 +1193,14 @@ impl Engine {
     /// the behaviour of an already-running server, and two engines in the same
     /// process can have different settings.
     pub fn bind_plain(addr: &str) -> std::io::Result<Engine> {
-        let strict = std::env::var("SMP_STRICT").as_deref() == Ok("1");
+        let strict = crate::protocol::strict_env_override();
         let allow_local_proxy = std::env::var_os("SMP_ALLOW_LOCAL_PROXY").is_some();
-        Self::bind_plain_with_proxy_and_strict(addr, allow_local_proxy, strict)
+        Self::bind_plain_with_proxy_and_strict_opt(addr, allow_local_proxy, strict)
     }
 
     /// Bind a plain engine with an explicit strict-mode setting.
     pub fn bind_plain_with_strict(addr: &str, strict: bool) -> std::io::Result<Engine> {
-        Self::bind_plain_with_proxy_and_strict(addr, false, strict)
+        Self::bind_plain_with_proxy_and_strict_opt(addr, false, Some(strict))
     }
 
     /// Bind a plain engine with explicit local-proxy and strict-mode settings.
@@ -1204,6 +1211,14 @@ impl Engine {
         addr: &str,
         allow_local_proxy: bool,
         strict: bool,
+    ) -> std::io::Result<Engine> {
+        Self::bind_plain_with_proxy_and_strict_opt(addr, allow_local_proxy, Some(strict))
+    }
+
+    fn bind_plain_with_proxy_and_strict_opt(
+        addr: &str,
+        allow_local_proxy: bool,
+        strict: Option<bool>,
     ) -> std::io::Result<Engine> {
         let listener = TcpListener::bind(addr)?;
         Ok(Engine {
@@ -1234,9 +1249,9 @@ impl Engine {
     ///
     /// P1-5: a store without an encryption key is refused unless opted in.
     pub fn bind_plain_store_opts(addr: &str, store: Option<std::path::PathBuf>, opts: StoreOpts) -> std::io::Result<Engine> {
-        let strict = std::env::var("SMP_STRICT").as_deref() == Ok("1");
+        let strict = crate::protocol::strict_env_override();
         let allow_local_proxy = std::env::var_os("SMP_ALLOW_LOCAL_PROXY").is_some();
-        let mut engine = Self::bind_plain_with_proxy_and_strict(addr, allow_local_proxy, strict)?;
+        let mut engine = Self::bind_plain_with_proxy_and_strict_opt(addr, allow_local_proxy, strict)?;
         if let Some(p) = store {
             ensure_store_encryption(&p, &opts).map_err(std::io::Error::other)?;
             engine.state = new_state_persist_with_key(p, opts.key_bytes()).map_err(std::io::Error::other)?;
@@ -1291,7 +1306,7 @@ impl Engine {
             identity: Some(id),
             host: host.to_string(),
             shutdown: Arc::new(AtomicBool::new(false)),
-            strict: std::env::var("SMP_STRICT").as_deref() == Ok("1"),
+            strict: crate::protocol::strict_env_override(),
             allow_local_proxy: std::env::var_os("SMP_ALLOW_LOCAL_PROXY").is_some(),
             conns: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             max_conns: MAX_CONNS,

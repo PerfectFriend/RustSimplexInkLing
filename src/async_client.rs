@@ -150,7 +150,7 @@ impl AsyncSmpClient {
         let tcp = TcpStream::connect(addr).await.map_err(map_e)?;
         let mut stream = Stream::Plain(tcp);
         let (sid, eph, eph_priv, neg_v) = handshake(&mut stream, key_hash, None).await?;
-        Ok(AsyncSmpClient {
+        let mut c = AsyncSmpClient {
             stream: Some(stream),
             host: addr.ip().to_string(),
             port: addr.port(),
@@ -169,7 +169,10 @@ impl AsyncSmpClient {
             eph_priv: Some(eph_priv),
             pending: Vec::new(),
             subs: Vec::new(),
-        })
+        };
+        // upstream parity: block encryption is mandatory at negotiated v >= 11 (encryptedBlockSMPVersion)
+        c.maybe_enable_strict(crate::protocol::strict_env_override())?;
+        Ok(c)
     }
 
     /// Connect over TLS 1.3 and run the SMP handshake.
@@ -216,7 +219,7 @@ impl AsyncSmpClient {
             Stream::Plain(_) => None,
         };
         let (sid, eph, eph_priv, neg_v) = handshake(&mut stream, &key_hash, finished.as_deref()).await?;
-        Ok(AsyncSmpClient {
+        let mut c = AsyncSmpClient {
             stream: Some(stream),
             host: host.to_string(),
             port: addr.port(),
@@ -230,7 +233,9 @@ impl AsyncSmpClient {
             eph_priv: Some(eph_priv),
             pending: Vec::new(),
             subs: Vec::new(),
-        })
+        };
+        c.maybe_enable_strict(crate::protocol::strict_env_override())?;
+        Ok(c)
     }
 
     fn adopt(&mut self, other: AsyncSmpClient) {
@@ -257,12 +262,15 @@ impl AsyncSmpClient {
     ///
     /// The flag is explicit: it is a property of this connection, never read
     /// from the process environment.
-    pub fn maybe_enable_strict(&mut self, strict: bool) -> Result<(), String> {
-        // upstream parity: block encryption is mandatory at negotiated v >= 11
-        // (encryptedBlockSMPVersion). SMP_STRICT=0 disables the auto-enable for debugging.
-        let auto = self.negotiated_version.map(|v| v >= crate::protocol::ENCRYPTED_BLOCK_SMP_VERSION).unwrap_or(false)
-            && std::env::var("SMP_STRICT").as_deref() != Ok("0");
-        if !strict && !auto {
+    pub fn maybe_enable_strict(&mut self, strict: Option<bool>) -> Result<(), String> {
+        // Upstream parity: block encryption is mandatory at negotiated v >= 11
+        // (encryptedBlockSMPVersion) when the caller forces nothing.
+        let enabled = strict.unwrap_or_else(|| {
+            self.negotiated_version
+                .map(|v| v >= crate::protocol::ENCRYPTED_BLOCK_SMP_VERSION)
+                .unwrap_or(false)
+        });
+        if !enabled {
             return Ok(());
         }
         match (self.eph_priv, self.server_eph_pub) {
@@ -271,7 +279,7 @@ impl AsyncSmpClient {
                 self.enable_strict(&secret);
             }
             _ => {
-                if strict {
+                if strict == Some(true) {
                     return Err("strict mode: missing DH secret".into());
                 }
             }

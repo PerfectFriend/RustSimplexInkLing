@@ -15,6 +15,17 @@ pub const SMP_VERSION: u16 = 23; // currentServerSMPRelayVersion (server range 1
 /// upstream: transport blocks are encrypted (encryptBlock) once the negotiated
 /// version reaches this value (simplexmq Transport.hs `encryptedBlockSMPVersion`).
 pub const ENCRYPTED_BLOCK_SMP_VERSION: u16 = 11;
+
+/// Parse the `SMP_STRICT` override (read once, at connect/bind time).
+/// `1` = force transport block encryption on, `0` = force off, unset = upstream
+/// default (mandatory at negotiated v >= [`ENCRYPTED_BLOCK_SMP_VERSION`]).
+pub(crate) fn strict_env_override() -> Option<bool> {
+    match std::env::var("SMP_STRICT").as_deref() {
+        Ok("1") => Some(true),
+        Ok("0") => Some(false),
+        _ => None,
+    }
+}
 pub const MAX_RCV_MSG_LEN: usize = 16104; // MaxMessageLen(16088) + 16
 
 #[derive(Debug, Clone, PartialEq, Eq)]

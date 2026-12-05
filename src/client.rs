@@ -99,8 +99,7 @@ impl Client {
     pub fn handshake_over(mut s: BoxStream, key_hash: &[u8], tls_binding: Option<&[u8]>) -> ClResult<Client> {
         let (sid, eph, eph_priv, neg_v) = Self::handshake(&mut s, key_hash, tls_binding)?;
         let mut c = Client { stream: s, session_id: sid, strict_snd: None, strict_rcv: None, server_key_hash: key_hash.to_vec(), server_eph_pub: eph, negotiated_version: neg_v, eph_priv: Some(eph_priv), pending: Vec::new() };
-        // The default is taken from the environment once, at connect time.
-        let strict = std::env::var("SMP_STRICT").as_deref() == Ok("1");
+        let strict = crate::protocol::strict_env_override();
         c.maybe_enable_strict(strict)?;
         Ok(c)
     }
@@ -113,16 +112,16 @@ impl Client {
     pub fn connect_plain(addr: SocketAddr, key_hash: &[u8]) -> ClResult<Client> {
         // The default is taken from the environment once, at connect time; the
         // resulting setting is per-connection and never re-read.
-        let strict = std::env::var("SMP_STRICT").as_deref() == Ok("1");
-        Self::connect_plain_with_strict(addr, key_hash, strict)
+        Self::connect_plain_with_strict(addr, key_hash, crate::protocol::strict_env_override())
     }
 
     /// Connect in plain mode with an explicit strict-mode setting.
     ///
-    /// The strict flag is per-connection: it is not read from the process
-    /// environment, so two connections in the same process (or two tests running
-    /// in parallel) cannot influence each other.
-    pub fn connect_plain_with_strict(addr: SocketAddr, key_hash: &[u8], strict: bool) -> ClResult<Client> {
+    /// `Some(true)` forces block encryption on, `Some(false)` forces it off (only
+    /// useful against peers that don't auto-encrypt, e.g. tests), `None` applies
+    /// the upstream rule (mandatory at negotiated v >= 11). The flag is
+    /// per-connection and never read from the process environment.
+    pub fn connect_plain_with_strict(addr: SocketAddr, key_hash: &[u8], strict: Option<bool>) -> ClResult<Client> {
         let mut s = connect_plain(addr).map_err(map_e)?;
         let (sid, eph, eph_priv, neg_v) = Self::handshake(&mut s, key_hash, None)?;
         { let mut c = Client { stream: s, session_id: sid, strict_snd: None, strict_rcv: None, server_key_hash: key_hash.to_vec(), server_eph_pub: eph, negotiated_version: neg_v, eph_priv: Some(eph_priv), pending: Vec::new() }; c.maybe_enable_strict(strict)?; Ok(c) }
@@ -139,12 +138,15 @@ impl Client {
     /// of the process.
     /// U-07: returns Err on a non-contributory server key — strict mode must fail
     /// closed, never silently stay plaintext.
-    pub fn maybe_enable_strict(&mut self, strict: bool) -> Result<(), String> {
-        // upstream parity: block encryption is mandatory at negotiated v >= 11
-        // (encryptedBlockSMPVersion). SMP_STRICT=0 disables the auto-enable for debugging.
-        let auto = self.negotiated_version.map(|v| v >= crate::protocol::ENCRYPTED_BLOCK_SMP_VERSION).unwrap_or(false)
-            && std::env::var("SMP_STRICT").as_deref() != Ok("0");
-        if !strict && !auto {
+    pub fn maybe_enable_strict(&mut self, strict: Option<bool>) -> Result<(), String> {
+        // Upstream parity: block encryption is mandatory at negotiated v >= 11
+        // (encryptedBlockSMPVersion) when the caller forces nothing.
+        let enabled = strict.unwrap_or_else(|| {
+            self.negotiated_version
+                .map(|v| v >= crate::protocol::ENCRYPTED_BLOCK_SMP_VERSION)
+                .unwrap_or(false)
+        });
+        if !enabled {
             return Ok(());
         }
         match (self.eph_priv, self.server_eph_pub) {
@@ -153,7 +155,7 @@ impl Client {
                 self.enable_strict(&secret);
             }
             _ => {
-                if strict {
+                if strict == Some(true) {
                     return Err("strict mode: missing DH secret — refusing plaintext".into());
                 }
                 // upstream leaves the connection unencrypted when the server sent no auth key
@@ -171,7 +173,7 @@ impl Client {
     /// no-SNI gets the SMP protocol cert (same trick as XFTP v0.25).
     pub fn connect_tls_sni(addr: SocketAddr, host: &str, key_hash: [u8; 32], with_sni: bool) -> ClResult<Client> {
         // The default is taken from the environment once, at connect time.
-        let strict = std::env::var("SMP_STRICT").as_deref() == Ok("1");
+        let strict = crate::protocol::strict_env_override();
         Self::connect_tls_sni_with_strict(addr, host, key_hash, with_sni, strict)
     }
 
@@ -181,7 +183,7 @@ impl Client {
         host: &str,
         key_hash: [u8; 32],
         with_sni: bool,
-        strict: bool,
+        strict: Option<bool>,
     ) -> ClResult<Client> {
         let (mut s, binding) = crate::transport::connect_tls_sni_bound(addr, host, key_hash, with_sni).map_err(map_e)?;
         let (sid, eph, eph_priv, neg_v) = Self::handshake(&mut s, &key_hash, Some(binding.as_slice()))?;

@@ -7,7 +7,7 @@ use smp_rs::reconnect::{Endpoint, ReconnectingClient};
 use smp_rs::server::Engine;
 
 fn spawn_engine() -> std::net::SocketAddr {
-    let e = Engine::bind_plain_with_strict("127.0.0.1:0", false).unwrap();
+    let e = Engine::bind_plain("127.0.0.1:0").unwrap();
     let a = e.local_addr().unwrap();
     std::thread::spawn(move || {
         let _ = e.serve();

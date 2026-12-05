@@ -24,8 +24,8 @@ fn strict_mode_is_per_engine_not_process_global() {
     let (addr_b, _st_b, shutdown_b, handle_b) = spawn_engine(plain_engine);
 
     // The two engines must be independently reachable.
-    let a = Client::connect_plain_with_strict(addr_a, &[0u8; 32], true).expect("connect strict");
-    let b = Client::connect_plain_with_strict(addr_b, &[0u8; 32], false).expect("connect plain");
+    let a = Client::connect_plain_with_strict(addr_a, &[0u8; 32], Some(true)).expect("connect strict");
+    let b = Client::connect_plain_with_strict(addr_b, &[0u8; 32], Some(false)).expect("connect plain");
 
     // A strict client must have derived its chain keys, a non-strict one must not.
     assert!(a.has_strict_keys(), "strict client must enable block encryption");
