@@ -88,8 +88,9 @@ fn main() {
     assert!(matches!(a[0], BrokerMsg::Ok));
     println!("ACK -> OK ok");
     let d = rcv.request(Command::Del, rcv_id.clone(), Some(&rcv_auth)).expect("DEL failed");
-    assert!(matches!(d[0], BrokerMsg::Deld));
-    println!("DEL -> DELD ok — full SMP roundtrip against STOCK server succeeded");
+    // upstream: delQueueAndMsgs returns `ok` to the DEL request; DELD is only pushed to OTHER subscribers
+    assert!(matches!(d[0], BrokerMsg::Ok), "expected OK, got {d:?}");
+    println!("DEL -> OK ok — full SMP roundtrip against STOCK server succeeded");
     let _ = std::io::stdout().flush();
 }
 
