@@ -112,7 +112,7 @@ jobs:
             fi
             cat CHANGELOG_FRAGMENT.md >> docs/CHANGELOG.md
           fi
-          rm -f CHANGELOG_FRAGMENT.md
+          # fragment intentionally left in place; the upload step archives it
 
       - name: Commit changelog
         run: |
