@@ -112,7 +112,8 @@ jobs:
             fi
             cat CHANGELOG_FRAGMENT.md >> docs/CHANGELOG.md
           fi
-          # fragment intentionally left in place; the upload step archives it
+          cp CHANGELOG_FRAGMENT.md "$RUNNER_TEMP/changelog-fragment.md" 2>/dev/null || true
+          rm -f CHANGELOG_FRAGMENT.md
 
       - name: Commit changelog
         run: |
@@ -130,7 +131,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: changelog-fragment-${{ steps.tag.outputs.tag }}
-          path: CHANGELOG_FRAGMENT.md
+          path: ${{ runner.temp }}/changelog-fragment.md
           if-no-files-found: ignore
 
       - name: Publish to crates.io
