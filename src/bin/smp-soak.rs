@@ -34,7 +34,7 @@ fn usage() -> ! {
     eprintln!(
         "usage: smp-soak --addr ADDR --host HOST --key-hash-hex HEX --connections N --hold-secs S\n  \\
          [--ping-interval-secs 30] [--server-pid PID] [--server-metrics ADDR]\n  \\
-         [--out FILE] [--min-mem-avail-mb 600] [--ramp-ms-per-conn 2]"
+         [--out FILE] [--min-mem-avail-mb 600] [--abort-mem-avail-mb 350] [--ramp-ms-per-conn 2]"
     );
     std::process::exit(2);
 }
@@ -110,6 +110,7 @@ async fn main() {
     let server_metrics = arg(&args, "--server-metrics");
     let out = arg(&args, "--out");
     let min_mem_mb = parse_usize(&args, "--min-mem-avail-mb", 600);
+    let abort_mem_mb = parse_usize(&args, "--abort-mem-avail-mb", 350);
     let ramp_ms = parse_usize(&args, "--ramp-ms-per-conn", 2);
 
     let deadline = Instant::now() + Duration::from_secs(hold_secs);
@@ -121,8 +122,8 @@ async fn main() {
     let stop = Arc::new(AtomicBool::new(false));
 
     eprintln!(
-        "[soak] target={addr} conns={connections} hold={}s ping={}s min_mem={}MB",
-        hold_secs, ping_interval.as_secs(), min_mem_mb
+        "[soak] target={addr} conns={connections} hold={}s ping={}s min_mem={}MB abort_mem={}MB",
+        hold_secs, ping_interval.as_secs(), min_mem_mb, abort_mem_mb
     );
 
     let mut handles = Vec::with_capacity(connections as usize);
@@ -217,8 +218,8 @@ async fn main() {
         if Instant::now() >= deadline {
             break;
         }
-        if mem < min_mem_mb {
-            eprintln!("[soak] watchdog: MemAvailable below {min_mem_mb}MB, signaling stop");
+        if mem < abort_mem_mb {
+            eprintln!("[soak] watchdog: MemAvailable below {abort_mem_mb}MB — hard abort");
             stop.store(true, Ordering::Relaxed);
             break;
         }
