@@ -74,6 +74,36 @@ fn spawn_metrics(e: &smp_rs::server::Engine, args: &[String]) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    const USAGE: &str = "smp-server — Rust SMP router engine\n\
+        usage:\n\
+        \x20 smp-server                          serve (plain TCP on 127.0.0.1:5223)\n\
+        \x20 smp-server --tls <host>             serve with TLS 1.3 (ALPN smp/1, self-signed for <host>)\n\
+        \x20 smp-server init [--tls <host>]      create/open store, print stable smp://<keyHash>@<host>:<port>\n\
+        \x20 smp-server backup  --store <p> --out <f> [--unsafe-without-lock]\n\
+        \x20 smp-server restore --store <p> --from <f> [--force] [--store-key-file <f>]\n\
+        options:\n\
+        \x20 --bind <addr>            listen address (default 127.0.0.1:5223)\n\
+        \x20 --tls <host>             enable TLS 1.3 with embedded self-signed cert for <host>\n\
+        \x20 --store <path>           encrypted store file (default: per-OS data dir)\n\
+        \x20 --store-key-file <path>  read store key from file (or SMP_STORE_KEY / SMP_STORE_KEY_FILE)\n\
+        \x20 --insecure-plain-store   explicitly allow plaintext store (NOT for real deployments)\n\
+        \x20 --metrics <addr>         ops endpoint: GET /healthz, GET /metrics (bind loopback/private)\n";
+    const KNOWN: [&str; 10] = [
+        "--bind", "--tls", "--store", "--store-key-file", "--insecure-plain-store",
+        "--metrics", "--out", "--from", "--force", "--unsafe-without-lock",
+    ];
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{USAGE}");
+        return;
+    }
+    for a in &args {
+        if a.starts_with('-') && !KNOWN.contains(&a.as_str()) {
+            eprintln!("unknown option: {a}\n{USAGE}");
+            exit(2);
+        }
+    }
+
     let bind = arg(&args, "--bind").unwrap_or_else(|| "127.0.0.1:5223".into());
     let store = arg(&args, "--store").map(PathBuf::from);
 
