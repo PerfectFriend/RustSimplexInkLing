@@ -88,10 +88,14 @@ fn main() {
         \x20 --store <path>           encrypted store file (default: per-OS data dir)\n\
         \x20 --store-key-file <path>  read store key from file (or SMP_STORE_KEY / SMP_STORE_KEY_FILE)\n\
         \x20 --insecure-plain-store   explicitly allow plaintext store (NOT for real deployments)\n\
-        \x20 --metrics <addr>         ops endpoint: GET /healthz, GET /metrics (bind loopback/private)\n";
-    const KNOWN: [&str; 10] = [
+        \x20 --metrics <addr>         ops endpoint: GET /healthz, GET /metrics (bind loopback/private)\n\
+        \x20 --max-conns <n>          global connection cap (default 1024)\n\
+        \x20 --max-conns-per-ip <n>   per-source-IP cap (default 64; loopback testing raises this)\n\
+";
+    const KNOWN: [&str; 12] = [
         "--bind", "--tls", "--store", "--store-key-file", "--insecure-plain-store",
         "--metrics", "--out", "--from", "--force", "--unsafe-without-lock",
+        "--max-conns", "--max-conns-per-ip",
     ];
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{USAGE}");
@@ -106,6 +110,26 @@ fn main() {
 
     let bind = arg(&args, "--bind").unwrap_or_else(|| "127.0.0.1:5223".into());
     let store = arg(&args, "--store").map(PathBuf::from);
+    let max_conns = arg(&args, "--max-conns").map(|v| {
+        v.parse::<usize>().ok().filter(|n| *n >= 1).unwrap_or_else(|| {
+            eprintln!("--max-conns must be a positive integer, got '{v}'");
+            exit(2);
+        })
+    });
+    let max_conns_per_ip = arg(&args, "--max-conns-per-ip").map(|v| {
+        v.parse::<usize>().ok().filter(|n| *n >= 1).unwrap_or_else(|| {
+            eprintln!("--max-conns-per-ip must be a positive integer, got '{v}'");
+            exit(2);
+        })
+    });
+    fn apply_conn_caps(engine: &mut smp_rs::server::Engine, a: Option<usize>, b: Option<usize>) {
+        if let Some(n) = a {
+            engine.max_conns = n;
+        }
+        if let Some(n) = b {
+            engine.max_conns_per_ip = n;
+        }
+    }
 
     // --- operational subcommands (no engine) ---
     match args.first().map(String::as_str) {
@@ -216,7 +240,8 @@ fn main() {
     };
     match arg(&args, "--tls") {
         Some(host) => match Engine::bind_tls_store_opts(&bind, &host, store, opts) {
-            Ok(e) => {
+            Ok(mut e) => {
+                apply_conn_caps(&mut e, max_conns, max_conns_per_ip);
                 eprintln!("[smp-server] TLS 1.3 listening on {bind} (SMP v{SMP_VERSION}, ALPN smp/1)");
                 spawn_metrics(&e, &args);
                 eprintln!("[smp-server] router address: {}", e.address().unwrap_or_default());
@@ -231,7 +256,8 @@ fn main() {
             }
         },
         None => match Engine::bind_plain_store_opts(&bind, store, opts) {
-            Ok(e) => {
+            Ok(mut e) => {
+                apply_conn_caps(&mut e, max_conns, max_conns_per_ip);
                 eprintln!("[smp-server] plain TCP listening on {bind} (SMP v{SMP_VERSION})");
                 spawn_metrics(&e, &args);
                 if let Err(err) = e.serve() {

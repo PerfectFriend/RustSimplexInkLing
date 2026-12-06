@@ -59,6 +59,10 @@ required-features = ["v71-probes"]
 name = "ntf-server"
 path = "src/bin/ntf_server.rs"
 
+[[bin]]
+name = "smp-soak"
+path = "src/bin/smp-soak.rs"
+
 [features]
 default = []
 v71-probes = []

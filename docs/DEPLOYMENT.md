@@ -13,6 +13,16 @@ relay you own).
 | `smp-server --metrics ADDR` | e.g. 9090 | read-only `/healthz` + `/metrics` (Prometheus text) |
 | `ntf-server` | 5229/tcp | reference NTF server (registration of tokens/subscriptions) |
 
+### Connection limits (DoS guards)
+
+`smp-server` caps concurrent connections: `--max-conns N` (default **1024**) and
+`--max-conns-per-ip N` (default **64**). Excess connections are dropped before any
+handshake work and counted in `smp_conns_rejected_total`. Raise them deliberately —
+each connection costs a thread and ~100–150 KB RSS; e.g. for a relay expecting 5k
+simultaneous clients from diverse IPs, set `--max-conns 6000 --max-conns-per-ip 128`.
+Note the per-IP cap makes load tests from a single host impossible above the cap;
+raise it explicitly for benchmarks (e.g. `--max-conns-per-ip 10000`).
+
 ## 2. Prerequisites
 
 - Linux host (x86_64 or aarch64), Docker 24+ **or** a Rust 1.88+ toolchain.
