@@ -11,7 +11,8 @@
 //!   trusted network/loopback, or terminate TLS in a proxy in front of it.
 //! - **In-memory state.** Registered tokens and subscriptions are lost on
 //!   restart; clients are expected to re-register (the stock protocol
-//!   re-registers on reconnect). No persistence, no quotas yet.
+//!   re-registers on reconnect). Quotas are enforced (`--max-tokens`,
+//!   `--max-subscriptions`); persistence is not implemented.
 //! - Not a drop-in replacement for the public NTF fleet (which will not
 //!   issue tokens to arbitrary third parties).
 //!
@@ -34,11 +35,27 @@ fn arg(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// Parse an optional numeric flag; exits(2) on garbage or zero, quietly accepts absence.
+fn checked_usize_arg(args: &[String], flag: &str) -> Option<usize> {
+    match arg(args, flag) {
+        None => None,
+        Some(v) => match v.parse::<usize>() {
+            Ok(n) if n >= 1 => Some(n),
+            _ => {
+                eprintln!("[ntf-server] {flag} must be a positive integer, got '{v}'");
+                std::process::exit(2);
+            }
+        },
+    }
+}
+
 fn usage() -> ! {
     eprintln!(
-        "usage: ntf-server [--bind ADDR] [--metrics ADDR]\n  \
-         --bind ADDR     plain-TCP listen address (default 127.0.0.1:5229)\n  \
-         --metrics ADDR  ops endpoint for /healthz and /metrics\n"
+        "usage: ntf-server [--bind ADDR] [--metrics ADDR] [--max-tokens N] [--max-subscriptions N]\n  \\
+         --bind ADDR            plain-TCP listen address (default 127.0.0.1:5229)\n  \\
+         --metrics ADDR         ops endpoint for /healthz and /metrics\n  \\
+         --max-tokens N         cap on registered tokens (default 10000)\n  \\
+         --max-subscriptions N  cap on registered subscriptions (default 100000)\n"
     );
     std::process::exit(2);
 }
@@ -80,9 +97,15 @@ fn serve_metrics(
         let (code, body) = match path {
             "/healthz" => (200, "ok\n".to_string()),
             "/metrics" => {
-                let (tokens, subs) = match state.lock() {
-                    Ok(g) => (g.token_count(), g.subscription_count()),
-                    Err(_) => (0, 0),
+                let (tokens, subs, max_t, max_s, quota_rejections) = match state.lock() {
+                    Ok(g) => (
+                        g.token_count(),
+                        g.subscription_count(),
+                        g.max_tokens,
+                        g.max_subscriptions,
+                        g.quota_rejections,
+                    ),
+                    Err(_) => (0, 0, 0, 0, 0),
                 };
                 (
                     200,
@@ -90,9 +113,18 @@ fn serve_metrics(
                         "# HELP ntf_tokens_registered Currently registered notification tokens\n\
                          # TYPE ntf_tokens_registered gauge\n\
                          ntf_tokens_registered {tokens}\n\
+                         # HELP ntf_tokens_max Configured token cap\n\
+                         # TYPE ntf_tokens_max gauge\n\
+                         ntf_tokens_max {max_t}\n\
                          # HELP ntf_subscriptions_registered Currently registered subscriptions\n\
                          # TYPE ntf_subscriptions_registered gauge\n\
                          ntf_subscriptions_registered {subs}\n\
+                         # HELP ntf_subscriptions_max Configured subscription cap\n\
+                         # TYPE ntf_subscriptions_max gauge\n\
+                         ntf_subscriptions_max {max_s}\n\
+                         # HELP ntf_quota_rejections_total Registrations rejected by quota\n\
+                         # TYPE ntf_quota_rejections_total counter\n\
+                         ntf_quota_rejections_total {quota_rejections}\n\
                          # HELP ntf_uptime_seconds Uptime in seconds\n\
                          # TYPE ntf_uptime_seconds gauge\n\
                          ntf_uptime_seconds {}\n",
@@ -120,6 +152,8 @@ fn main() {
     }
     let bind = arg(&args, "--bind").unwrap_or_else(|| "127.0.0.1:5229".to_string());
     let metrics = arg(&args, "--metrics");
+    let max_tokens = checked_usize_arg(&args, "--max-tokens");
+    let max_subscriptions = checked_usize_arg(&args, "--max-subscriptions");
 
     let engine = match NtfEngine::bind_plain(&bind) {
         Ok(e) => e,
@@ -128,6 +162,22 @@ fn main() {
             std::process::exit(1);
         }
     };
+    {
+        match engine.state.lock() {
+            Ok(mut st) => {
+                if let Some(m) = max_tokens {
+                    st.max_tokens = m;
+                }
+                if let Some(m) = max_subscriptions {
+                    st.max_subscriptions = m;
+                }
+            }
+            Err(e) => {
+                eprintln!("[ntf-server] state lock poisoned: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     let started = Instant::now();
     let (addr, state, shutdown, handle) = spawn_engine(engine);
     eprintln!("[ntf-server] listening on {addr} (plain TCP, in-memory state)");

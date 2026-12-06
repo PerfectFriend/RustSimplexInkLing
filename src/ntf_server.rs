@@ -41,6 +41,8 @@ pub enum NtfError {
     Auth,
     /// The command could not be parsed.
     Syntax,
+    /// The server is at capacity; client should retry later.
+    Quota,
 }
 
 impl NtfError {
@@ -48,6 +50,7 @@ impl NtfError {
         match self {
             NtfError::Auth => b"AUTH",
             NtfError::Syntax => b"SYNTAX",
+            NtfError::Quota => b"QUOTA",
         }
     }
 }
@@ -70,12 +73,39 @@ pub struct SubscriptionRecord {
 }
 
 /// Mutable server state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct NtfState {
     /// Registered tokens, keyed by token id.
     pub tokens: HashMap<Vec<u8>, TokenRecord>,
     /// Registered subscriptions, keyed by subscription id.
     pub subscriptions: HashMap<Vec<u8>, SubscriptionRecord>,
+    /// Maximum number of tokens before new TNEW registrations are rejected.
+    pub max_tokens: usize,
+    /// Maximum number of subscriptions before new SNEW registrations are rejected.
+    pub max_subscriptions: usize,
+    /// How many registrations were rejected by quota since boot (exported to metrics).
+    pub quota_rejections: u64,
+}
+
+impl Default for NtfState {
+    fn default() -> Self {
+        Self {
+            tokens: HashMap::new(),
+            subscriptions: HashMap::new(),
+            max_tokens: default_max_tokens(),
+            max_subscriptions: default_max_subscriptions(),
+            quota_rejections: 0,
+        }
+    }
+}
+
+/// Default cap on registered tokens (per process).
+pub const fn default_max_tokens() -> usize {
+    10_000
+}
+/// Default cap on registered subscriptions (per process).
+pub const fn default_max_subscriptions() -> usize {
+    100_000
 }
 
 impl NtfState {
@@ -378,6 +408,10 @@ fn handle_tnew(
             Ok(st) => st,
             Err(_) => return (error_response(&corr_id, NtfError::Auth), None),
         };
+        if st.tokens.len() >= st.max_tokens {
+            st.quota_rejections += 1;
+            return (error_response(&corr_id, NtfError::Quota), None);
+        }
         st.tokens.insert(
             token_id.clone(),
             TokenRecord { verify_key, dh_pub_key },
@@ -456,6 +490,10 @@ fn handle_snew(
             Ok(st) => st,
             Err(_) => return (error_response(&corr_id, NtfError::Auth), None),
         };
+        if st.subscriptions.len() >= st.max_subscriptions {
+            st.quota_rejections += 1;
+            return (error_response(&corr_id, NtfError::Quota), None);
+        }
         st.subscriptions.insert(
             sub_id.clone(),
             SubscriptionRecord { token_id: tkn_id, notifier_id: _notifier_id, notifier_key },
