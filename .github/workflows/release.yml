@@ -30,10 +30,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
 
@@ -72,13 +72,13 @@ jobs:
         run: python3 scripts/sbom.py --output "${{ runner.temp }}/sbom.cdx.json"
 
       - name: Attach the SBOM to the release
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sbom
           path: ${{ runner.temp }}/sbom.cdx.json
 
       - name: Attest the build provenance
-        uses: actions/attest-build-provenance@v1
+        uses: actions/attest-build-provenance@92c65d2898f1f53cfdc910b962cecff86e7f8fcc # v1
         with:
           subject-path: target/package/*.crate
 
@@ -128,7 +128,7 @@ jobs:
 
       - name: Upload changelog fragment
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: changelog-fragment-${{ steps.tag.outputs.tag }}
           path: ${{ runner.temp }}/changelog-fragment.md
@@ -146,7 +146,7 @@ jobs:
 
       - name: Create GitHub release
         if: ${{ !contains(steps.tag.outputs.tag, '-') }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: ${{ steps.tag.outputs.tag }}
           body_path: docs/CHANGELOG.md

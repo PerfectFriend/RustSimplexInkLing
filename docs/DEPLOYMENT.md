@@ -138,8 +138,10 @@ smp-server restore --store /data/store.dat --from /backups/store-2026-12-05.bak
 
 `ntf-server` is a minimal in-memory NTF registration server (TNEW/SNEW cycle) for
 development and private deployments. It is **not** a drop-in for the public NTF fleet:
-state is lost on restart (clients re-register by design), no quotas/persistence yet,
-plain TCP only. Bind it to a trusted interface or front it with a TLS proxy.
+state is lost on restart (clients re-register by design) and it speaks plain TCP.
+Quotas are enforced (`--max-tokens`, default 10000; `--max-subscriptions`, default 100000;
+excess registrations are rejected with `ERR QUOTA` and counted in `ntf_quota_rejections_total`).
+Bind it to a trusted interface or front it with a TLS proxy.
 
 ## 9. What is NOT covered here
 
