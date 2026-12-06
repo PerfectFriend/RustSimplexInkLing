@@ -1,0 +1,40 @@
+# Minimal production-ish compose stack: SMP relay + NTF reference server.
+# Prerequisites:
+#   mkdir -p secrets && openssl rand -hex 32 > secrets/store_key.txt && chmod 600 secrets/store_key.txt
+#   docker compose up -d --build
+# secrets/ must NEVER be committed (see .gitignore).
+services:
+  smp-server:
+    build: .
+    image: smp-rs:local
+    restart: unless-stopped
+    command: ["--bind", "0.0.0.0:5223", "--tls", "localhost", "--store", "/data/store.dat",
+              "--store-key-file", "/run/secrets/store_key", "--metrics", "127.0.0.1:9090"]
+    secrets:
+      - store_key
+    volumes:
+      - smp-data:/data
+    ports:
+      - "5223:5223"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/5223"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  ntf-server:
+    image: smp-rs:local
+    restart: unless-stopped
+    entrypoint: ["/usr/local/bin/ntf-server"]
+    command: ["--bind", "0.0.0.0:5229", "--metrics", "127.0.0.1:9091"]
+    ports:
+      - "5229:5229"
+    depends_on:
+      - smp-server
+
+secrets:
+  store_key:
+    file: ./secrets/store_key.txt
+
+volumes:
+  smp-data:

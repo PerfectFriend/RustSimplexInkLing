@@ -1,0 +1,80 @@
+name: release-servers
+
+# Server binaries (smp-server, ntf-server) attached to the same GitHub Release as the
+# crate. Triggered by the same tag; does NOT touch crates.io.
+# Builds: Linux x86_64 (gnu) and macOS arm64 — the two targets we can build natively.
+# Add more targets via a matrix row + (for aarch64-linux) cross tooling when needed.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to attach server binaries to (e.g. v1.0.0)"
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - name: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
+
+      - name: Build (smp-server, ntf-server)
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin smp-server --bin ntf-server
+
+      - name: Package
+        id: pkg
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          PKG="smp-rs-servers-${TAG}-${{ matrix.name }}"
+          mkdir -p "dist/$PKG"
+          cp "target/${{ matrix.target }}/release/smp-server" "dist/$PKG/"
+          cp "target/${{ matrix.target }}/release/ntf-server" "dist/$PKG/"
+          cp LICENSE README.md "dist/$PKG/"
+          tar -C dist -czf "dist/$PKG.tar.gz" "$PKG"
+          (cd dist && sha256sum "$PKG.tar.gz" > "$PKG.tar.gz.sha256")
+          echo "pkg=$PKG" >> "$GITHUB_OUTPUT"
+          ls -la dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v1
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Attach to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256

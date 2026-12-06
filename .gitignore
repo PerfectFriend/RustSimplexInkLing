@@ -6,3 +6,6 @@
 
 # build output (the SBOM is generated into the CI temp dir, never into the repo)
 /target/
+
+# Local secrets (store keys, etc.) — never commit
+/secrets/
