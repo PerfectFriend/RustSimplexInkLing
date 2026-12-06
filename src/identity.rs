@@ -10,6 +10,42 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 
 use crate::crypto::{base64url_nopad, sha256};
 
+/// RFC 8410 PKCS#8 v1 prefix for a raw 32-byte Ed25519 seed.
+const ED25519_PKCS8_V1_PREFIX: [u8; 16] = [
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+];
+
+/// rcgen 0.14 serializes Ed25519 as a OneAsymmetricKey (PKCS#8 v2) whose publicKey
+/// is a primitive context tag `0x81` instead of the required constructed `[1]` BIT STRING.
+/// OpenSSL >= 3.5 accepts it; OpenSSL 3.0 (e.g. Debian bookworm) rejects it with
+/// "PKCS8_PRIV_KEY_INFO wrong tag". Detect that exact layout and re-emit canonical v1.
+const RCGEN_ED25519_PKCS8_QUIRK: [u8; 16] = [
+    0x30, 0x51, 0x02, 0x01, 0x01, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+];
+
+/// Build canonical RFC 8410 PKCS#8 v1 from a raw 32-byte Ed25519 seed.
+fn pkcs8_v1_ed25519(seed: &[u8]) -> Result<Vec<u8>, String> {
+    if seed.len() != 32 {
+        return Err(format!("ed25519 seed must be 32 bytes, got {}", seed.len()));
+    }
+    let mut out = Vec::with_capacity(48);
+    out.extend_from_slice(&ED25519_PKCS8_V1_PREFIX);
+    out.extend_from_slice(seed);
+    Ok(out)
+}
+
+/// Normalize an Ed25519 PKCS#8 blob to the canonical v1 form.
+/// Accepts canonical v1 unchanged and the rcgen 0.14 quirk layout.
+pub(crate) fn normalize_ed25519_pkcs8(der: &[u8]) -> Result<Vec<u8>, String> {
+    if der.len() == 48 && der.starts_with(&ED25519_PKCS8_V1_PREFIX) {
+        return Ok(der.to_vec());
+    }
+    if der.len() >= 48 && der.starts_with(&RCGEN_ED25519_PKCS8_QUIRK) {
+        return pkcs8_v1_ed25519(&der[16..48]);
+    }
+    Err(format!("unrecognized Ed25519 PKCS#8 layout ({} bytes)", der.len()))
+}
+
 #[derive(Clone)]
 pub struct RouterIdentity {
     pub key_hash: [u8; 32],
@@ -60,7 +96,9 @@ impl RouterIdentity {
         on.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let online_cert = on.signed_by(&online_kp, &ca).map_err(|e| e.to_string())?;
         let online_der = online_cert.der().to_vec();
-        let online_key_pkcs8 = online_kp.serialize_der();
+        // Canonical RFC 8410 PKCS#8 v1 — parses on every OpenSSL/rustls version
+        // (rcgen's default serialization trips OpenSSL 3.0, see normalize_ed25519_pkcs8).
+        let online_key_pkcs8 = normalize_ed25519_pkcs8(&online_kp.serialize_der())?;
 
         Ok(RouterIdentity {
             key_hash,
@@ -125,11 +163,14 @@ impl StoredIdentity {
         if self.offline_der.is_empty() || self.online_der.is_empty() || self.online_key_pkcs8.is_empty() {
             return Err("the stored router identity is incomplete".to_string());
         }
+        // Stores created by builds <= 0.99 may hold the rcgen OneAsymmetricKey quirk;
+        // normalize on load so the identity keeps working after the fix.
+        let online_key_pkcs8 = normalize_ed25519_pkcs8(&self.online_key_pkcs8)?;
         Ok(RouterIdentity {
             key_hash: sha256(&self.offline_der),
             offline_der: self.offline_der.clone(),
             online_der: self.online_der.clone(),
-            online_key_pkcs8: self.online_key_pkcs8.clone(),
+            online_key_pkcs8,
         })
     }
 }
