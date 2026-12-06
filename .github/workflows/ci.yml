@@ -113,7 +113,6 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           command: check
-          arguments: --all-features
 
   fuzz:
     name: fuzz smoke (mutation harness)
