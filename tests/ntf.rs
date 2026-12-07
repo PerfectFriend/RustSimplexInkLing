@@ -88,8 +88,8 @@ fn ntf_notification_flow() {
     let mid = &meta[1..1 + mid_len];
     let ts = i64::from_be_bytes(meta[1 + mid_len..1 + mid_len + 8].try_into().unwrap());
     assert!(ts > 1_700_000_000, "sane epoch ts {ts}");
-    // msg_id matches the MSG the recipient would get — just check length here (16)
-    assert_eq!(mid.len(), 16);
+    // msg_id matches the MSG the recipient would get — SMP MsgId is 24 bytes
+    assert_eq!(mid.len(), 24);
 
     // NDEL disables notifications
     let ndel = rcv.request(Command::Ndel, rcv_id.clone(), Some(&rcv_auth)).expect("NDEL");

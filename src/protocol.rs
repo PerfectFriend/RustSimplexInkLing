@@ -67,6 +67,10 @@ pub enum Command {
     Fget { packet_id: Vec<u8>, offset: u32 },
     /// FDEL <packetId> — delete packet (sender-signed)
     Fdel { packet_id: Vec<u8> },
+    /// LKEY <senderAuthPublicKey> — set sender key on a messaging-link queue, get link data
+    Lkey(Vec<u8>),
+    /// LGET — fetch link data of a contact queue (linkId capability is the authorization)
+    Lget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +100,8 @@ pub enum BrokerMsg {
     Fid { packet_id: Vec<u8> },
     /// FDATA <offset u32> <largeString: chunk> — one chunk of a packet (several per block)
     Fdata { offset: u32, chunk: Vec<u8> },
+    /// LNK <senderId> <encFixedData largeString> <encUserData largeString>
+    Lnk { sender_id: Vec<u8>, enc_fixed: Vec<u8>, enc_user: Vec<u8> },
     Ok,
     Err(String),
     Pong,
@@ -191,6 +197,11 @@ pub fn encode_command(c: &Command) -> Result<Vec<u8>, EncodeError> {
             o.extend_from_slice(b"FDEL ");
             w_short(&mut o, packet_id)?;
         }
+        Command::Lkey(k) => {
+            o.extend_from_slice(b"LKEY ");
+            w_short(&mut o, k)?;
+        }
+        Command::Lget => o.extend_from_slice(b"LGET"),
     }
     Ok(o)
 }
@@ -243,6 +254,12 @@ pub fn encode_broker(m: &BrokerMsg) -> Result<Vec<u8>, EncodeError> {
             w_u32(&mut o, *offset);
             o.push(b' ');
             w_large(&mut o, chunk)?;
+        }
+        BrokerMsg::Lnk { sender_id, enc_fixed, enc_user } => {
+            o.extend_from_slice(b"LNK ");
+            w_short(&mut o, sender_id)?;
+            w_large(&mut o, enc_fixed)?;
+            w_large(&mut o, enc_user)?;
         }
         BrokerMsg::Err(e) => { o.extend_from_slice(b"ERR "); o.extend_from_slice(e.as_bytes()); }
         BrokerMsg::Pong => o.extend_from_slice(b"PONG"),
@@ -300,6 +317,39 @@ fn read_maybe_ntf_creds(r: &mut Reader) -> Result<Option<Vec<u8>>, EncodeError> 
 /// queueReqData = ('M' optMessagingLinkData | 'C' optContactLinkData)
 ///   optMessagingLinkData = '0' | '1' senderId(short) encFixedData(large) encUserData(large)
 ///   optContactLinkData   = '0' | '1' linkId(short) senderId(short) encFixedData(large) encUserData(large)
+/// Structured view of a (validated) raw queueReqData blob, for the NEW handler.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ParsedQueueReq {
+    /// 'M'|'C' with no link data ('0')
+    Plain(u8),
+    /// messaging link: senderId + encrypted fixed/user data
+    Messaging { sender_id: Vec<u8>, enc_fixed: Vec<u8>, enc_user: Vec<u8> },
+    /// contact link: linkId + senderId + encrypted fixed/user data
+    Contact { link_id: Vec<u8>, sender_id: Vec<u8>, enc_fixed: Vec<u8>, enc_user: Vec<u8> },
+}
+
+pub(crate) fn parse_queue_req_data(raw: &[u8]) -> Result<ParsedQueueReq, EncodeError> {
+    let mut r = Reader::new(raw);
+    let mode = r.u8()?;
+    match (mode, r.u8()?) {
+        (m @ (b'M' | b'C'), b'0') => Ok(ParsedQueueReq::Plain(m)),
+        (b'M', b'1') => {
+            let sender_id = r.short()?;
+            let enc_fixed = r.large()?;
+            let enc_user = r.large()?;
+            Ok(ParsedQueueReq::Messaging { sender_id, enc_fixed, enc_user })
+        }
+        (b'C', b'1') => {
+            let link_id = r.short()?;
+            let sender_id = r.short()?;
+            let enc_fixed = r.large()?;
+            let enc_user = r.large()?;
+            Ok(ParsedQueueReq::Contact { link_id, sender_id, enc_fixed, enc_user })
+        }
+        _ => Err(EncodeError("bad queueReqData".into())),
+    }
+}
+
 fn read_maybe_queue_req_data(r: &mut Reader) -> Result<Option<Vec<u8>>, EncodeError> {
     if !r.maybe_marker()? {
         return Ok(None);
@@ -368,6 +418,7 @@ pub fn parse_broker(cmd: &[u8]) -> Result<BrokerMsg, EncodeError> {
             let chunk = r.large()?;
             Ok(BrokerMsg::Fdata { offset, chunk })
         }
+        b"LNK" => Ok(BrokerMsg::Lnk { sender_id: r.short()?, enc_fixed: r.large()?, enc_user: r.large()? }),
         b"ERR" => Ok(BrokerMsg::Err(String::from_utf8_lossy(r.rest()).to_string())),
         b"PONG" => Ok(BrokerMsg::Pong),
         b"END" => Ok(BrokerMsg::End),
@@ -454,6 +505,8 @@ pub fn parse_command(cmd: &[u8]) -> Result<Command, EncodeError> {
             Ok(Command::Fget { packet_id, offset })
         }
         b"FDEL" => Ok(Command::Fdel { packet_id: r.short()? }),
+        b"LKEY" => Ok(Command::Lkey(r.short()?)),
+        b"LGET" => Ok(Command::Lget),
         _ => Err(EncodeError(format!(
             "parse_command: unhandled tag {:?}",
             String::from_utf8_lossy(&tag)

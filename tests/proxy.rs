@@ -70,6 +70,6 @@ fn proxy_pfwd_roundtrip() {
         other => panic!("expected MSG, got {other:?}"),
     };
     let secret = x25519_dh(&rcv_dh.secret, &x25519_public(parse_spki(&srv_dh).unwrap().1));
-    let plain = smp_rs::server::decrypt_for_recipient(&secret, &msg_id, &enc).expect("decrypt");
+    let plain = smp_rs::server::decrypt_rcv_msg(&secret, &msg_id, &enc).map(|(_, _, b)| b).expect("decrypt");
     assert_eq!(plain, body);
 }

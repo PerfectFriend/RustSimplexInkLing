@@ -29,6 +29,7 @@ fn test_queue(rcv_id: Vec<u8>) -> Queue {
         rcv_auth_raw: [0u8; 32],
         rcv_auth_x: false,
         snd_auth: None,
+        snd_auth_x: false,
         rcv_dh_secret: [0u8; 32],
         messages: std::collections::VecDeque::new(),
         subscriber: None,
@@ -37,6 +38,8 @@ fn test_queue(rcv_id: Vec<u8>) -> Queue {
         rcv_ntf_dh_secret: None,
         ntf_subscriber: None,
         rcv_id,
+        queue_mode: None,
+        link: None,
     }
 }
 

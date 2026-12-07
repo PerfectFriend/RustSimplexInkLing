@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use smp_rs::client::Client;
 use smp_rs::crypto::*;
 use smp_rs::protocol::*;
-use smp_rs::server::{decrypt_for_recipient, spawn_engine, Engine};
+use smp_rs::server::{decrypt_rcv_msg, spawn_engine, Engine};
 
 fn start() -> SocketAddr {
     spawn_engine(Engine::bind_plain("127.0.0.1:0").unwrap()).0
@@ -55,7 +55,7 @@ fn offline_three_messages_delivered_one_by_one_until_ack() {
     assert!(matches!(sub[0], BrokerMsg::Sok(_)), "SUB: {sub:?}");
     let mut got = Vec::new();
     if let Some(BrokerMsg::Msg { msg_id, body }) = sub.get(1) {
-        let pt = decrypt_for_recipient(&secret, msg_id, body).unwrap();
+        let pt = decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b).unwrap();
         got.push(String::from_utf8(pt).unwrap());
         rcv.request(Command::Ack(msg_id.clone()), rcv_id.clone(), Some(&rcv_auth)).unwrap();
     }
@@ -63,7 +63,7 @@ fn offline_three_messages_delivered_one_by_one_until_ack() {
         let g = rcv.request(Command::Get, rcv_id.clone(), Some(&rcv_auth)).unwrap();
         match &g[0] {
             BrokerMsg::Msg { msg_id, body } => {
-                let pt = decrypt_for_recipient(&secret, msg_id, body).unwrap();
+                let pt = decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b).unwrap();
                 got.push(String::from_utf8(pt).unwrap());
                 rcv.request(Command::Ack(msg_id.clone()), rcv_id.clone(), Some(&rcv_auth)).unwrap();
             }

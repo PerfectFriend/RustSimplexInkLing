@@ -74,7 +74,9 @@ pub fn server_hello_block_key(min_v: u16, max_v: u16, session_id: &[u8], auth_pu
 ///   then `CertChainPubKey`: u8 cert_count, per cert u16 BE len + DER cert,
 ///   then u16 BE len + DER `SignedObject` wrapping the X25519 SPKI,
 ///   signed with the leaf Ed25519 key.
-/// No authPubKey wrapper, no trailing serverInfo.
+///   then (only when max_v >= 21) one serverInfo byte: '0' (Nothing) — simplexmq's
+///   parser requires the field unconditionally once maxVersion >= serverInfoSMPVersion (21).
+/// NOTE: no authPubKey wrapper (that is the pre-v7 legacy layout).
 /// `session_id` MUST be the peer's TLS Finished verify_data (RFC 5705/8446).
 pub fn server_hello_stock_block(min_v: u16, max_v: u16, session_id: &[u8], leaf_der: &[u8], ca_der: &[u8], x25519_pub: &[u8; 32], ed_pkcs8: &[u8]) -> Result<Vec<u8>, EncodeError> {
     use rcgen::{KeyPair, PKCS_ED25519, SigningKey};
@@ -82,20 +84,23 @@ pub fn server_hello_stock_block(min_v: u16, max_v: u16, session_id: &[u8], leaf_
     if session_id.is_empty() || session_id.len() > 255 {
         return Err(EncodeError(format!("bad session id length {}", session_id.len())));
     }
-    let obj_raw = crate::crypto::spki_x25519(x25519_pub); // 44 bytes, equals ObjRaw (SPKI DER)
+    let obj_raw = crate::crypto::spki_x25519(x25519_pub); // 44 bytes, SPKI DER
+    // crypton SignedExact signs/embeds objRaw = DER(SEQ{ SPKI }) (objASN1 wraps the
+    // object in one SEQUENCE). Must sign the wrapped bytes, not raw SPKI.
+    let tbs = der_wrap(0x30, &obj_raw);
     let kp = KeyPair::from_pkcs8_der_and_sign_algo(
         &rustls::pki_types::PrivatePkcs8KeyDer::from(ed_pkcs8.to_vec()),
         &PKCS_ED25519,
     )
     .map_err(|e| EncodeError(format!("leaf key: {e}")))?;
-    let sig = kp.sign(&obj_raw).map_err(|e| EncodeError(format!("sign: {e}")))?;
+    let sig = kp.sign(&tbs).map_err(|e| EncodeError(format!("sign: {e}")))?;
     // AlgId = SEQUENCE { OID 1.3.101.112 } — Ed25519, no parameters.
     let alg_id: &[u8] = &[0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70];
     let mut bit_string_content = Vec::with_capacity(1 + sig.len());
     bit_string_content.push(0x00); // 0 unused bits
     bit_string_content.extend_from_slice(&sig);
     let bit_string = der_wrap(0x03, &bit_string_content);
-    let signed_inner = [obj_raw.as_slice(), alg_id, bit_string.as_slice()].concat();
+    let signed_inner = [tbs.as_slice(), alg_id, bit_string.as_slice()].concat();
     let signed_object = der_wrap(0x30, &signed_inner);
 
     let mut auth = Vec::with_capacity(1 + 2 + leaf_der.len() + 2 + ca_der.len() + 2 + signed_object.len());
@@ -107,17 +112,26 @@ pub fn server_hello_stock_block(min_v: u16, max_v: u16, session_id: &[u8], leaf_
     auth.extend_from_slice(&(signed_object.len() as u16).to_be_bytes());
     auth.extend_from_slice(&signed_object);
 
-    let mut body = Vec::with_capacity(4 + 1 + session_id.len() + auth.len());
+    let mut body = Vec::with_capacity(4 + 1 + session_id.len() + auth.len() + 1);
     w_u16(&mut body, min_v);
     w_u16(&mut body, max_v);
     body.push(session_id.len() as u8);
     body.extend_from_slice(session_id);
     body.extend_from_slice(&auth);
+    // SMP >= 21 (serverInfoSMPVersion): serverInfoBytes is part of the grammar.
+    // simplexmq's parser (smpP, unconditional once maxVersion >= 21) fails with
+    // "TEHandshake PARSE" if the bytes are absent. '0' = Nothing (Maybe Large).
+    if max_v >= 21 {
+        body.push(b'0');
+    }
 
     let mut block = Vec::with_capacity(BLOCK_SIZE);
     block.extend_from_slice(&(body.len() as u16).to_be_bytes());
     block.extend_from_slice(&body);
     block.resize(BLOCK_SIZE, b'#');
+    if std::env::var("SMP_DEBUG_HELLO").is_ok() {
+        let _ = std::fs::write("/tmp/hello.bin", &block);
+    }
     Ok(block)
 }
 

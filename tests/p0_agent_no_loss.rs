@@ -114,7 +114,7 @@ fn a_block_with_three_messages_yields_three_messages() {
             i,
             &[0u8; 32],
         );
-        let enc = smp_rs::server::encrypt_for_recipient(&secret, &msg_id, &frame).unwrap();
+        let enc = smp_rs::server::encrypt_rcv_msg(&secret, &msg_id, 1, false, &frame).unwrap();
         block.push(BrokerMsg::Msg { msg_id, body: enc });
     }
     a.client.blocks.push(block);
@@ -150,7 +150,7 @@ fn recv_agent_all_returns_the_whole_block() {
             i,
             &[0u8; 32],
         );
-        let enc = smp_rs::server::encrypt_for_recipient(&secret, &msg_id, &frame).unwrap();
+        let enc = smp_rs::server::encrypt_rcv_msg(&secret, &msg_id, 1, false, &frame).unwrap();
         block.push(BrokerMsg::Msg { msg_id, body: enc });
     }
     a.client.blocks.push(block);

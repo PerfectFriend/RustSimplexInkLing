@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use smp_rs::client::Client;
 use smp_rs::crypto::*;
 use smp_rs::protocol::*;
-use smp_rs::server::{decrypt_for_recipient, spawn_engine, Engine};
+use smp_rs::server::{decrypt_rcv_msg, encrypt_rcv_msg, spawn_engine, Engine};
 use smp_rs::store;
 
 fn scratch_file(name: &str) -> PathBuf {
@@ -77,10 +77,10 @@ fn queues_survive_restart() {
     // So verify decryption path via the loaded state instead:
     let q = &_st.lock().unwrap().by_rcv[&rcv_id];
     assert_eq!(q.snd_id, snd_id);
-    let (mid, body) = &q.messages[0];
-    let enc = smp_rs::server::encrypt_for_recipient(&q.rcv_dh_secret, mid, body).unwrap();
-    let plain = decrypt_for_recipient(&secret, mid, &enc).expect("decrypt persisted msg");
-    assert_eq!(plain, b"persist me across restart"); // our engine stores raw body (rcvMeta is added by real simplexmq)
+    let msg = &q.messages[0];
+    let enc = encrypt_rcv_msg(&q.rcv_dh_secret, &msg.msg_id, msg.ts, msg.flags, &msg.body).unwrap();
+    let (_, _, plain) = decrypt_rcv_msg(&secret, &msg.msg_id, &enc).expect("decrypt persisted msg");
+    assert_eq!(plain, b"persist me across restart"); // raw body round-trips through the RcvMsgBody wrapper
     let _ = addr2;
 }
 
@@ -151,6 +151,7 @@ fn test_queue(rcv_id: Vec<u8>) -> smp_rs::server::Queue {
         rcv_auth_raw: [0u8; 32],
         rcv_auth_x: false,
         snd_auth: None,
+        snd_auth_x: false,
         rcv_dh_secret: [0u8; 32],
         messages: std::collections::VecDeque::new(),
         subscriber: None,
@@ -159,6 +160,8 @@ fn test_queue(rcv_id: Vec<u8>) -> smp_rs::server::Queue {
         rcv_ntf_dh_secret: None,
         ntf_subscriber: None,
         rcv_id,
+        queue_mode: None,
+        link: None,
     }
 }
 
@@ -299,4 +302,43 @@ fn a_second_lock_holder_is_refused_while_the_first_holds_it() {
         store::try_lock_store(&path).expect("try lock").is_some(),
         "the lock must be available again once released"
     );
+}
+
+#[test]
+fn msg_meta_survives_snapshot_roundtrip() {
+    use std::collections::VecDeque;
+    let mut st = smp_rs::server::ServerState::new();
+    let q = smp_rs::server::Queue {
+        rcv_id: vec![0x11; 16],
+        snd_id: vec![0x22; 16],
+        rcv_auth_raw: [3u8; 32],
+        rcv_auth_x: true,
+        snd_auth: Some([4u8; 32]),
+        snd_auth_x: true,
+        rcv_dh_secret: [5u8; 32],
+        messages: VecDeque::from(vec![
+            smp_rs::server::QueuedMessage { msg_id: vec![0xaa; 24], ts: 1_700_000_000, flags: true, body: b"hello".to_vec() },
+            smp_rs::server::QueuedMessage { msg_id: vec![0xbb; 24], ts: 0, flags: false, body: b"world".to_vec() },
+        ]),
+        subscriber: None,
+        ntf_id: Some(vec![0x33; 16]),
+        ntf_auth_raw: Some([6u8; 32]),
+        rcv_ntf_dh_secret: Some([7u8; 32]),
+        ntf_subscriber: None,
+        queue_mode: Some(b'C'),
+        link: None,
+    };
+    st.by_rcv.insert(q.rcv_id.clone(), q);
+    let bytes = smp_rs::store::snapshot_bytes(&st);
+    let st2 = smp_rs::store::parse_snapshot(&bytes).expect("parse roundtrip");
+    let q2 = &st2.by_rcv[&vec![0x11u8; 16]];
+    assert_eq!(q2.messages.len(), 2);
+    let m0 = q2.messages.iter().find(|m| m.msg_id == [0xaa; 24]).unwrap();
+    assert_eq!(m0.ts, 1_700_000_000);
+    assert!(m0.flags);
+    assert_eq!(m0.body, b"hello");
+    let m1 = q2.messages.iter().find(|m| m.msg_id == [0xbb; 24]).unwrap();
+    assert_eq!(m1.ts, 0);
+    assert!(!m1.flags);
+    assert_eq!(m1.body, b"world");
 }

@@ -20,20 +20,42 @@ use crate::identity::RouterIdentity;
 use crate::protocol::*;
 use crate::transport::*;
 
+/// Link data stored on a queue created via NEW with queueReqData (contact/messaging link).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueLink {
+    pub link_id: Vec<u8>,
+    pub enc_fixed: Vec<u8>,
+    pub enc_user: Vec<u8>,
+}
+
+#[derive(Clone)]
+pub struct QueuedMessage {
+    pub msg_id: Vec<u8>,
+    pub ts: i64,
+    /// SEND notification flag — becomes MsgFlags in RcvMsgBody
+    pub flags: bool,
+    pub body: Vec<u8>,
+}
+
 pub struct Queue {
     pub rcv_id: Vec<u8>,
     pub snd_id: Vec<u8>,
     pub rcv_auth_raw: [u8; 32],
     pub rcv_auth_x: bool, // true = X25519 crypto_box authenticator (needs server eph key), false = Ed25519 signature
     pub snd_auth: Option<[u8; 32]>,
+    pub snd_auth_x: bool, // true = X25519 (crypto_box authenticator), false = Ed25519 signature
     pub rcv_dh_secret: [u8; 32],
-    pub messages: VecDeque<(Vec<u8>, Vec<u8>)>, // (msg_id, body)
+    pub messages: VecDeque<QueuedMessage>,
     pub subscriber: Option<mpsc::Sender<Vec<u8>>>, // outbox of wire transmissions to push
     // notifier (NTF) — separate queue id so router compromise can't correlate
     pub ntf_id: Option<Vec<u8>>,
     pub ntf_auth_raw: Option<[u8; 32]>,       // notifier's Ed25519 pubkey (raw)
     pub rcv_ntf_dh_secret: Option<[u8; 32]>,  // DH(srv_ntf_priv, rcv_ntf_dh_pub)
     pub ntf_subscriber: Option<mpsc::Sender<Vec<u8>>>,
+    /// 'M' = messaging link queue, 'C' = contact link queue (from queueReqData; None = plain queue)
+    pub queue_mode: Option<u8>,
+    /// Present when the queue was created with link data; addressed by link_id (by_link index)
+    pub link: Option<QueueLink>,
 }
 
 pub struct ServerState {
@@ -41,6 +63,7 @@ pub struct ServerState {
     pub by_snd: HashMap<Vec<u8>, Vec<u8>>, // snd_id -> rcv_id
     pub by_ntf: HashMap<Vec<u8>, Vec<u8>>, // ntf_id -> rcv_id
     pub proxies: crate::proxy::ProxyMap,   // proxy_session_id -> dest conn
+    pub by_link: HashMap<Vec<u8>, Vec<u8>>, // link_id -> rcv_id (queues created with link data)
     pub xftp: crate::xftp::XftpStore,      // packet_id -> XftpPacket
     pub persist: Option<std::path::PathBuf>,
     /// store encryption key, kept next to the path it belongs to (P1-5: wiped on drop)
@@ -79,6 +102,9 @@ impl ServerState {
         for id in ids {
             if let Some(q) = self.by_rcv.remove(&id) {
                 self.by_snd.remove(&q.snd_id);
+                if let Some(l) = &q.link {
+                    self.by_link.remove(&l.link_id);
+                }
                 if let Some(n) = q.ntf_id {
                     self.by_ntf.remove(&n);
                 }
@@ -122,7 +148,7 @@ pub struct ConnCtx {
 impl ServerState {
     pub fn new() -> Self {
         let kp = x25519_keypair();
-        ServerState { by_rcv: HashMap::new(), by_snd: HashMap::new(), by_ntf: HashMap::new(), proxies: HashMap::new(), xftp: HashMap::new(), persist: None, persist_key: None, identity: None, eph_secret: kp.secret.to_bytes(), eph_pub: kp.public.to_bytes(), revision: 0, persisted_revision: 0, touches: HashMap::new(), xftp_touch: HashMap::new() }
+        ServerState { by_rcv: HashMap::new(), by_snd: HashMap::new(), by_ntf: HashMap::new(), proxies: HashMap::new(), by_link: HashMap::new(), xftp: HashMap::new(), persist: None, persist_key: None, identity: None, eph_secret: kp.secret.to_bytes(), eph_pub: kp.public.to_bytes(), revision: 0, persisted_revision: 0, touches: HashMap::new(), xftp_touch: HashMap::new() }
     }
     pub fn persist_now(&self) {
         if let Some(p) = &self.persist {
@@ -283,6 +309,46 @@ pub fn decrypt_for_recipient(rcv_dh_secret: &[u8; 32], msg_id: &[u8], enc: &[u8]
     crate::encoding::unpad(&pt).ok()
 }
 
+/// SMP RcvMsgBody: BE64 ts || ('T'|'F') || 0x20 || body — the plaintext the
+/// official clients expect inside the secretbox for a delivered MSG.
+/// (Server-side equivalent of `C.msg = RcvMsgBody ... ` in simplexmq Server.hs.)
+pub fn wrap_rcv_msg_body(ts: i64, flags: bool, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(10 + body.len());
+    out.extend_from_slice(&ts.to_be_bytes());
+    out.push(if flags { b'T' } else { b'F' });
+    out.push(b' ');
+    out.extend_from_slice(body);
+    out
+}
+
+/// Inverse of wrap_rcv_msg_body. Returns (ts, flags, body).
+pub fn unwrap_rcv_msg_body(plain: &[u8]) -> Option<(i64, bool, Vec<u8>)> {
+    if plain.len() < 10 {
+        return None;
+    }
+    let ts = i64::from_be_bytes(plain[..8].try_into().ok()?);
+    let flags = match plain[8] {
+        b'T' => true,
+        b'F' => false,
+        _ => return None,
+    };
+    if plain[9] != b' ' {
+        return None;
+    }
+    Some((ts, flags, plain[10..].to_vec()))
+}
+
+/// Encrypt a delivered MSG payload exactly as upstream simplexmq does:
+/// RcvMsgBody -> pad -> XSalsa20-Poly1305(key = queue DH secret, nonce = msg_id).
+pub fn encrypt_rcv_msg(rcv_dh_secret: &[u8; 32], msg_id: &[u8], ts: i64, flags: bool, body: &[u8]) -> Result<Vec<u8>, EncodeError> {
+    encrypt_for_recipient(rcv_dh_secret, msg_id, &wrap_rcv_msg_body(ts, flags, body))
+}
+
+/// Decrypt an upstream-style MSG body and unwrap RcvMsgBody.
+pub fn decrypt_rcv_msg(rcv_dh_secret: &[u8; 32], msg_id: &[u8], enc: &[u8]) -> Option<(i64, bool, Vec<u8>)> {
+    decrypt_for_recipient(rcv_dh_secret, msg_id, enc).and_then(|p| unwrap_rcv_msg_body(&p))
+}
+
 /// public wrapper for debug
 pub fn hsalsa20_pub(key: &[u8; 32], nonce: &[u8; 16]) -> [u8; 32] {
     crate::crypto::hsalsa20_pub(key, nonce)
@@ -290,6 +356,23 @@ pub fn hsalsa20_pub(key: &[u8; 32], nonce: &[u8; 16]) -> [u8; 32] {
 
 /// Recipient-side auth check: Ed25519 signature, or X25519 crypto_box authenticator
 /// keyed by DH(server per-connection eph priv, queue X25519 auth pub) when rcv_auth_x.
+/// Sender-side auth check: Ed25519 signature, or X25519 crypto_box authenticator
+/// keyed by DH(server per-connection eph priv, sender X25519 auth pub).
+fn sauth(session_id: &[u8], t: &Transmission, ctx: &ConnCtx, raw: &[u8; 32], x: bool) -> bool {
+    if x {
+        match &ctx.server_eph_priv {
+            // U-07: small-order peer key must fail CLOSED
+            Some(eph) => match x25519_dh_checked(eph, &x25519_public(*raw)) {
+                Ok(k) => verify_box(session_id, t, &k),
+                Err(_) => false,
+            },
+            None => false,
+        }
+    } else {
+        verify_sign(session_id, t, raw)
+    }
+}
+
 fn qauth(session_id: &[u8], t: &Transmission, q: &Queue, ctx: &ConnCtx) -> bool {
     if q.rcv_auth_x {
         match &ctx.server_eph_priv {
@@ -324,7 +407,7 @@ fn dispatch(
     };
     let mutating = matches!(
         cmd,
-        Command::New { .. } | Command::Send { .. } | Command::Ack(_) | Command::Key(_) | Command::Skey(_) | Command::Del
+        Command::New { .. } | Command::Send { .. } | Command::Ack(_) | Command::Key(_) | Command::Skey(_) | Command::Del | Command::Lkey(_)
             | Command::Nkey { .. } | Command::Nsub | Command::Ndel
             | Command::Fnew { .. } | Command::Fput { .. } | Command::Fdel { .. }
     );
@@ -381,7 +464,7 @@ fn dispatch_cmd(
     ctx: &ConnCtx,
 ) -> Vec<Transmission> {
     match cmd {
-        Command::New { rcv_auth_key, rcv_dh_key, .. } => {
+        Command::New { rcv_auth_key, rcv_dh_key, queue_req_data, .. } => {
             if !t.entity_id.is_empty() {
                 return vec![err_np!(t.corr_id.clone(), vec![], "CMD HAS_AUTH")];
             }
@@ -418,8 +501,39 @@ fn dispatch_cmd(
                 Ok(k) => k,
                 Err(e) => return vec![err_np!(t.corr_id.clone(), vec![], &format!("CRYPTO {e}"))],
             };
+            // New-queue link data (queueReqData): server must honor a client-supplied
+            // senderId iff SHA3-384(corrId)[..24] == senderId (anti ID-oracle), echo the
+            // link id + queue mode in IDS, mirroring the upstream router.
+            let corr_hash = {
+                use sha3::Digest;
+                sha3::Sha3_384::digest(&t.corr_id)
+            };
+            let mut link_store: Option<QueueLink> = None;
+            let (snd_id, link_id, queue_mode): (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>) =
+                match queue_req_data.as_deref() {
+                    None => (random_bytes(24), None, None),
+                    Some(raw) => match parse_queue_req_data(raw) {
+                        Ok(ParsedQueueReq::Plain(m)) => (random_bytes(24), None, Some(vec![m])),
+                        Ok(ParsedQueueReq::Messaging { sender_id, enc_fixed, enc_user }) => {
+                            if sender_id.as_slice() != &corr_hash[..24] {
+                                return vec![err_np!(t.corr_id.clone(), vec![], "PROHIBITED")];
+                            }
+                            let lid = random_bytes(24);
+                            link_store = Some(QueueLink { link_id: lid.clone(), enc_fixed, enc_user });
+                            (sender_id, Some(lid), Some(b"M".to_vec()))
+                        }
+                        Ok(ParsedQueueReq::Contact { link_id, sender_id, enc_fixed, enc_user }) => {
+                            if sender_id.as_slice() != &corr_hash[..24] {
+                                return vec![err_np!(t.corr_id.clone(), vec![], "PROHIBITED")];
+                            }
+                            link_store = Some(QueueLink { link_id: link_id.clone(), enc_fixed, enc_user });
+                            (sender_id, Some(link_id), Some(b"C".to_vec()))
+                        }
+                        Err(_) => return vec![err_np!(t.corr_id.clone(), vec![], "CMD SYNTAX")],
+                    },
+                };
+            let queue_mode_byte: Option<u8> = queue_mode.as_ref().map(|v| v[0]);
             let rcv_id = random_bytes(16);
-            let snd_id = random_bytes(24);
             let srv_dh_der = spki_x25519(&srv.public.to_bytes());
             {
                 let mut s = lock_state(st);
@@ -433,6 +547,7 @@ fn dispatch_cmd(
                     rcv_auth_raw: raw,
                     rcv_auth_x: matches!(alg, AuthAlg::X25519),
                     snd_auth: None,
+                    snd_auth_x: false,
                     rcv_dh_secret,
                     messages: VecDeque::new(),
                     subscriber: None,
@@ -440,13 +555,83 @@ fn dispatch_cmd(
                     ntf_auth_raw: None,
                     rcv_ntf_dh_secret: None,
                     ntf_subscriber: None,
+                    queue_mode: queue_mode_byte,
+                    link: link_store.clone(),
                 });
                 s.by_snd.insert(snd_id.clone(), rcv_id.clone());
+                if let Some(l) = &link_store {
+                    s.by_link.insert(l.link_id.clone(), rcv_id.clone());
+                }
                 s.touches.insert(rcv_id.clone(), now_secs());
             }
             vec![resp_np!(t.corr_id.clone(), vec![], BrokerMsg::Ids {
                 rcv_id, snd_id, rcv_dh_key: srv_dh_der,
-                queue_mode: None, link_id: None, service_id: None, ntf_creds: None,
+                queue_mode, link_id, service_id: None, ntf_creds: None,
+            })]
+        }
+        Command::Lkey(k) => {
+            // LKEY <senderAuthPublicKey> — set/rotate the sender key on a *messaging*
+            // link queue and fetch the link data. Capability = link_id (entity).
+            let link_id = t.entity_id.clone();
+            let mut s = lock_state(st);
+            let Some(rcv_id) = s.by_link.get(&link_id).cloned() else {
+                return vec![err_np!(t.corr_id.clone(), link_id, "AUTH")];
+            };
+            let Some(q) = s.by_rcv.get_mut(&rcv_id) else {
+                return vec![err_np!(t.corr_id.clone(), link_id, "AUTH")];
+            };
+            if q.queue_mode != Some(b'M') {
+                return vec![err_np!(t.corr_id.clone(), link_id, "AUTH")];
+            }
+            let (alg, raw) = match parse_spki(&k) {
+                Ok(x) => x,
+                Err(_) => return vec![err_np!(t.corr_id.clone(), link_id, "CMD SYNTAX")],
+            };
+            if !matches!(alg, AuthAlg::Ed25519 | AuthAlg::X25519) {
+                return vec![err_np!(t.corr_id.clone(), link_id, "CMD SYNTAX")];
+            }
+            let x = matches!(alg, AuthAlg::X25519);
+            // official semantics: a stored sender key is binding — the carried key must
+            // equal it; the authenticator is always verified against the carried key.
+            if let Some(old) = &q.snd_auth {
+                if *old != raw || q.snd_auth_x != x {
+                    return vec![err_np!(t.corr_id.clone(), link_id, "AUTH")];
+                }
+            }
+            if !sauth(session_id, t, ctx, &raw, x) {
+                return vec![err_np!(t.corr_id.clone(), link_id, "AUTH")];
+            }
+            q.snd_auth = Some(raw);
+            q.snd_auth_x = x;
+            let Some(link) = q.link.clone() else {
+                return vec![err_np!(t.corr_id.clone(), link_id, "INTERNAL")];
+            };
+            vec![resp_np!(t.corr_id.clone(), link_id, BrokerMsg::Lnk {
+                sender_id: q.snd_id.clone(),
+                enc_fixed: link.enc_fixed,
+                enc_user: link.enc_user,
+            })]
+        }
+        Command::Lget => {
+            // LGET — fetch link data of a *contact* queue. Capability = link_id (entity); no signature.
+            let link_id = t.entity_id.clone();
+            let s = lock_state(st);
+            let Some(rcv_id) = s.by_link.get(&link_id).cloned() else {
+                return vec![err_np!(t.corr_id.clone(), link_id, "AUTH")];
+            };
+            let Some(q) = s.by_rcv.get(&rcv_id) else {
+                return vec![err_np!(t.corr_id.clone(), link_id, "AUTH")];
+            };
+            if q.queue_mode != Some(b'C') {
+                return vec![err_np!(t.corr_id.clone(), link_id, "AUTH")];
+            }
+            let Some(link) = q.link.clone() else {
+                return vec![err_np!(t.corr_id.clone(), link_id, "INTERNAL")];
+            };
+            vec![resp_np!(t.corr_id.clone(), link_id, BrokerMsg::Lnk {
+                sender_id: q.snd_id.clone(),
+                enc_fixed: link.enc_fixed,
+                enc_user: link.enc_user,
             })]
         }
         Command::Sub => {
@@ -461,9 +646,9 @@ fn dispatch_cmd(
             q.subscriber = Some(outbox.clone());
             let mut out = vec![resp_np!(t.corr_id.clone(), rcv_id.clone(), BrokerMsg::Sok(None))];
             // SEC-03: deliver at most one pending message, keep it until ACK; never clear the queue on encrypt error
-            if let Some((mid, body)) = q.messages.front() {
-                match encrypt_for_recipient(&q.rcv_dh_secret, mid, body) {
-                    Ok(enc) => out.push(resp_np!(random_bytes(24), rcv_id.clone(), BrokerMsg::Msg { msg_id: mid.clone(), body: enc })),
+            if let Some(m) = q.messages.front() {
+                match encrypt_rcv_msg(&q.rcv_dh_secret, &m.msg_id, m.ts, m.flags, &m.body) {
+                    Ok(enc) => out.push(resp_np!(Vec::new(), rcv_id.clone(), BrokerMsg::Msg { msg_id: m.msg_id.clone(), body: enc })),
                     Err(_) => return vec![err_np!(t.corr_id.clone(), rcv_id, "INTERNAL")],
                 }
             }
@@ -479,9 +664,9 @@ fn dispatch_cmd(
                 return vec![err_np!(t.corr_id.clone(), rcv_id, "AUTH")];
             }
             match q.messages.front() {
-                Some((mid, body)) => {
-                    match encrypt_for_recipient(&q.rcv_dh_secret, mid, body) {
-                        Ok(enc) => vec![resp_np!(t.corr_id.clone(), rcv_id.clone(), BrokerMsg::Msg { msg_id: mid.clone(), body: enc })],
+                Some(m) => {
+                    match encrypt_rcv_msg(&q.rcv_dh_secret, &m.msg_id, m.ts, m.flags, &m.body) {
+                        Ok(enc) => vec![resp_np!(t.corr_id.clone(), rcv_id.clone(), BrokerMsg::Msg { msg_id: m.msg_id.clone(), body: enc })],
                         Err(_) => vec![err_np!(t.corr_id.clone(), rcv_id, "INTERNAL")],
                     }
                 }
@@ -504,7 +689,7 @@ fn dispatch_cmd(
                 return vec![err_np!(t.corr_id.clone(), snd_id, "AUTH")];
             };
             if let Some(snd_raw) = &q.snd_auth {
-                if !verify_sign(session_id, t, snd_raw) {
+                if !sauth(session_id, t, ctx, snd_raw, q.snd_auth_x) {
                     return vec![err_np!(t.corr_id.clone(), vec![], "AUTH bad signature")];
                 }
             }
@@ -516,13 +701,17 @@ fn dispatch_cmd(
             if q.messages.len() >= MAX_QUEUE_MSGS {
                 return vec![err_np!(t.corr_id.clone(), snd_id, "QUEUE_FULL")];
             }
-            let msg_id = random_bytes(16);
-            q.messages.push_back((msg_id.clone(), body.clone()));
+            let msg_id = random_bytes(24); // SMP MsgId is >=24 bytes; client rejects shorter ids (CMD SYNTAX)
+            let msg_ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            q.messages.push_back(QueuedMessage { msg_id: msg_id.clone(), ts: msg_ts, flags, body: body.clone() });
             if let Some(sub) = &q.subscriber {
                 // v0.21: oversized message — drop it, deliver ERR INTERNAL via push pipe (no panic)
-                match encrypt_for_recipient(&q.rcv_dh_secret, &msg_id, &body) {
+                match encrypt_rcv_msg(&q.rcv_dh_secret, &msg_id, msg_ts, flags, &body) {
                     Ok(enc) => {
-                        let msg_t = resp_np!(random_bytes(24), rcv_id.clone(), BrokerMsg::Msg { msg_id: msg_id.clone(), body: enc });
+                        let msg_t = resp_np!(Vec::new(), rcv_id.clone(), BrokerMsg::Msg { msg_id: msg_id.clone(), body: enc });
                         if let Ok(wire) = encode_transmission(&msg_t) {
                             let _ = sub.send(wire);
                         }
@@ -531,7 +720,7 @@ fn dispatch_cmd(
                         // v0.21: oversized message — drop it, deliver ERR INTERNAL via push pipe (no panic)
                         let _ = q.messages.pop_back();
                         if let Ok(w) = encode_transmission(
-                            &err_np!(random_bytes(24), rcv_id.clone(), "INTERNAL"),
+                            &err_np!(Vec::new(), rcv_id.clone(), "INTERNAL"),
                         ) {
                             let _ = sub.send(w);
                         }
@@ -557,7 +746,7 @@ fn dispatch_cmd(
                         // the client as a valid message.
                         match secretbox_encrypt(ntf_secret, &n24, &padded) {
                             Ok(enc_meta) => {
-                                let ntf_t = resp_np!(random_bytes(24), q.ntf_id.clone().unwrap_or_default(), BrokerMsg::Nmsg { nonce, enc_meta });
+                                let ntf_t = resp_np!(Vec::new(), q.ntf_id.clone().unwrap_or_default(), BrokerMsg::Nmsg { nonce, enc_meta });
                                 if let Ok(wire) = encode_transmission(&ntf_t) {
                                     let _ = ntf_sub.send(wire);
                                 }
@@ -578,7 +767,7 @@ fn dispatch_cmd(
             if !qauth(session_id, t, q, ctx) {
                 return vec![err_np!(t.corr_id.clone(), rcv_id, "AUTH")];
             }
-            q.messages.retain(|(m, _)| *m != msg_id);
+            q.messages.retain(|m| m.msg_id != msg_id);
             vec![resp_np!(t.corr_id.clone(), rcv_id, BrokerMsg::Ok)]
         }
         Command::Key(k) => {
@@ -619,19 +808,22 @@ fn dispatch_cmd(
                 Ok(x) => x,
                 Err(_) => return vec![err_np!(t.corr_id.clone(), snd_id, "CMD SYNTAX")],
             };
-            // snd_auth is a signing key — Ed25519 only
-            if alg != AuthAlg::Ed25519 {
+            if !matches!(alg, AuthAlg::Ed25519 | AuthAlg::X25519) {
                 return vec![err_np!(t.corr_id.clone(), snd_id, "CMD SYNTAX")];
             }
-            // rotation: signed by the OLD key; first binding: signed by the NEW key
-            let key_ok = match &q.snd_auth {
-                Some(old) => verify_sign(session_id, t, old),
-                None => verify_sign(session_id, t, &raw),
-            };
-            if !key_ok {
+            let x = matches!(alg, AuthAlg::X25519);
+            // official semantics: a stored sender key is binding — the carried key must equal it;
+            // the authenticator is always verified against the carried key.
+            if let Some(old) = &q.snd_auth {
+                if *old != raw || q.snd_auth_x != x {
+                    return vec![err_np!(t.corr_id.clone(), snd_id, "AUTH")];
+                }
+            }
+            if !sauth(session_id, t, ctx, &raw, x) {
                 return vec![err_np!(t.corr_id.clone(), snd_id, "AUTH")];
             }
             q.snd_auth = Some(raw);
+            q.snd_auth_x = x;
             vec![resp_np!(t.corr_id.clone(), snd_id, BrokerMsg::Ok)]
         }
         Command::Del => {
@@ -644,15 +836,22 @@ fn dispatch_cmd(
                 return vec![err_np!(t.corr_id.clone(), rcv_id, "AUTH")];
             }
             let snd = q.snd_id.clone();
+            let link_id = q.link.as_ref().map(|l| l.link_id.clone());
             if let Some(nid) = q.ntf_id.take() {
                 let s = &mut *s;
                 s.by_ntf.remove(&nid);
                 s.by_rcv.remove(&rcv_id);
                 s.by_snd.remove(&snd);
+                if let Some(lid) = link_id {
+                    s.by_link.remove(&lid);
+                }
             } else {
                 let s = &mut *s;
                 s.by_rcv.remove(&rcv_id);
                 s.by_snd.remove(&snd);
+                if let Some(lid) = link_id {
+                    s.by_link.remove(&lid);
+                }
             }
             vec![resp_np!(t.corr_id.clone(), rcv_id, BrokerMsg::Deld)]
         }
@@ -1065,7 +1264,16 @@ pub fn handle_conn(
                             Ok(rs) => {
                                 for r in rs {
                                     if let Ok(enc) = encode_transmission(&r) {
+                                        if std::env::var_os("SMP_DEBUG").is_some() {
+                                            let head: String = enc.iter().take(48).map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+                                            let cmd: String = r.command.iter().take(24).map(|b| if *b >= 32 && *b < 127 { *b as char } else { '.' }).collect();
+                                            eprintln!("[engine] resp corr_id={:02x?} ent_len={} cmd={:?} wire_len={} head={}", r.corr_id, r.entity_id.len(), cmd, enc.len(), head);
+                                        }
                                         responses.push(enc);
+                                    } else {
+                                        if std::env::var_os("SMP_DEBUG").is_some() {
+                                            eprintln!("[engine] RESP ENCODE FAILED cmd={:?}", String::from_utf8_lossy(&r.command[..r.command.len().min(24)]));
+                                        }
                                     }
                                 }
                             }

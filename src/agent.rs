@@ -21,7 +21,7 @@ use crate::reconnect::SmpTransport;
 use crate::crypto::*;
 use crate::encoding::*;
 use crate::protocol::*;
-use crate::server::decrypt_for_recipient;
+use crate::server::decrypt_rcv_msg;
 
 // ---------- agent message encoding ----------
 
@@ -582,7 +582,7 @@ impl<T: SmpTransport> Agent<T> {
         let secret = self.dh_secret()?;
         for m in &msgs {
             if let BrokerMsg::Msg { msg_id, body } = m {
-                let pt = decrypt_for_recipient(&secret, msg_id, body).ok_or("decrypt failed")?;
+                let pt = decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b).ok_or("decrypt failed")?;
                 if let AgentMsg::ConnInfoReply(qs, ci) = parse_agent(&unwrap_envelope(&pt))? {
                     let Some(q0) = qs.first() else { return Err("empty smpQueues in D".into()) };
                     let peer = q0.sender_id.clone();
@@ -647,7 +647,7 @@ impl<T: SmpTransport> Agent<T> {
         let secret = self.dh_secret()?;
         for m in &msgs {
             if let BrokerMsg::Msg { msg_id, body } = m {
-                let pt = decrypt_for_recipient(&secret, msg_id, body).ok_or("decrypt failed")?;
+                let pt = decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b).ok_or("decrypt failed")?;
                 if matches!(parse_agent(&unwrap_envelope(&pt))?, AgentMsg::Hello { .. }) {
                     self.msg_counter += 1;
                     let hello = encode_agent(&AgentMsg::Hello { msg_id: 0, prev_hash: vec![] }, self.msg_counter, &self.prev_hash);
@@ -848,7 +848,7 @@ impl<T: SmpTransport> Agent<T> {
                 if let BrokerMsg::Msg { msg_id, body } = m {
                     // Transport-decrypt failure = permanently invalid payload: ACK + drop,
                     // never wedge the queue on garbage (audit #3, U-12/H6).
-                    let pt = match decrypt_for_recipient(&secret, msg_id, body) {
+                    let pt = match decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b) {
                         Some(pt) => pt,
                         None => {
                             self.client
@@ -901,7 +901,7 @@ impl<T: SmpTransport> Agent<T> {
             let mut found = false;
             for m in &msgs {
                 if let BrokerMsg::Msg { msg_id, body } = m {
-                    let pt = match decrypt_for_recipient(&secret, msg_id, body) {
+                    let pt = match decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b) {
                         Some(pt) => pt,
                         None => {
                             self.client

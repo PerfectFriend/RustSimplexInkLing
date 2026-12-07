@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use fs2::FileExt;
 
 use crate::crypto::{random_bytes, secretbox_decrypt, secretbox_encrypt};
-use crate::server::{Queue, ServerState};
+use crate::server::{Queue, QueuedMessage, ServerState};
 
 const ENC_MAGIC: &[u8; 4] = b"SMP1";
 
@@ -161,9 +161,9 @@ pub fn snapshot_bytes(st: &ServerState) -> Vec<u8> {
             None => out.push(0),
         }
         out.extend_from_slice(&(q.messages.len() as u32).to_be_bytes());
-        for (mid, body) in &q.messages {
-            put_bytes(&mut out, mid);
-            put_bytes(&mut out, body);
+        for m in &q.messages {
+            put_bytes(&mut out, &m.msg_id);
+            put_bytes(&mut out, &m.body);
         }
     }
     // XFTP packets (appended; old snapshots simply lack this section)
@@ -199,6 +199,36 @@ pub fn snapshot_bytes(st: &ServerState) -> Vec<u8> {
     }
     out.extend_from_slice(&st.eph_secret);
     out.extend_from_slice(&st.eph_pub);
+    // LNK1 trailer: queue link data (messaging/contact queues created with link data)
+    let link_qs: Vec<&Queue> = qs.iter().copied().filter(|q| q.link.is_some()).collect();
+    out.extend_from_slice(b"LNK1");
+    out.extend_from_slice(&(link_qs.len() as u32).to_be_bytes());
+    for q in link_qs {
+        put_bytes(&mut out, &q.rcv_id);
+        out.push(q.queue_mode.unwrap_or(0));
+        let l = q.link.as_ref().expect("filtered");
+        put_bytes(&mut out, &l.link_id);
+        put_bytes(&mut out, &l.enc_fixed);
+        put_bytes(&mut out, &l.enc_user);
+    }
+    // SNDA trailer: per-queue snd_auth algorithm flag (1 = X25519 crypto_box), same order as `qs`
+    out.extend_from_slice(b"SNDA");
+    out.extend_from_slice(&(qs.len() as u32).to_be_bytes());
+    for q in &qs {
+        out.push(if q.snd_auth_x { 1 } else { 0 });
+    }
+    // MSGF1 trailer: per-queue queued-message metadata (ts i64 BE, flags u8), keyed by msg_id,
+    // same queue order as `qs`. Absent in older snapshots (messages default ts=0/flags=false).
+    out.extend_from_slice(b"MSGF1");
+    out.extend_from_slice(&(qs.len() as u32).to_be_bytes());
+    for q in &qs {
+        out.extend_from_slice(&(q.messages.len() as u32).to_be_bytes());
+        for m in &q.messages {
+            put_bytes(&mut out, &m.msg_id);
+            out.extend_from_slice(&m.ts.to_be_bytes());
+            out.push(if m.flags { 1 } else { 0 });
+        }
+    }
     out
 }
 
@@ -260,7 +290,7 @@ pub fn parse_snapshot(buf: &[u8]) -> Option<ServerState> {
         for _ in 0..nmsg {
             let mid = r.bytes()?;
             let body = r.bytes()?;
-            messages.push_back((mid, body));
+            messages.push_back(QueuedMessage { msg_id: mid, ts: 0, flags: false, body });
         }
         if let Some(nid) = &ntf_id {
             st.by_ntf.insert(nid.clone(), rcv_id.clone());
@@ -275,6 +305,7 @@ pub fn parse_snapshot(buf: &[u8]) -> Option<ServerState> {
                 rcv_auth_raw,
                 rcv_auth_x: false, // may be overridden by ALG1 trailer below
                 snd_auth,
+                snd_auth_x: false, // may be overridden by SNDA trailer below
                 rcv_dh_secret,
                 messages,
                 subscriber: None,
@@ -282,6 +313,8 @@ pub fn parse_snapshot(buf: &[u8]) -> Option<ServerState> {
                 ntf_auth_raw,
                 rcv_ntf_dh_secret,
                 ntf_subscriber: None,
+                queue_mode: None,
+                link: None,
             },
         );
     }
@@ -331,6 +364,65 @@ pub fn parse_snapshot(buf: &[u8]) -> Option<ServerState> {
         }
         st.eph_secret = r.take(32)?.try_into().ok()?;
         st.eph_pub = r.take(32)?.try_into().ok()?;
+    }
+    // optional LNK1 trailer (absent in older snapshots): queue link data
+    if r.pos + 4 <= buf.len() && &buf[r.pos..r.pos + 4] == b"LNK1" {
+        r.pos += 4;
+        let n = r.u32()? as usize;
+        for _ in 0..n {
+            let rcv_id = r.bytes()?;
+            let mode = r.take(1)?[0];
+            let link_id = r.bytes()?;
+            let enc_fixed = r.bytes()?;
+            let enc_user = r.bytes()?;
+            if let Some(q) = st.by_rcv.get_mut(&rcv_id) {
+                q.queue_mode = if mode == 0 { None } else { Some(mode) };
+                q.link = Some(crate::server::QueueLink {
+                    link_id: link_id.clone(),
+                    enc_fixed,
+                    enc_user,
+                });
+                st.by_link.insert(link_id, rcv_id.clone());
+            }
+        }
+    }
+    // optional SNDA trailer (absent in older snapshots): per-queue snd_auth_x flags.
+    if r.pos + 4 <= buf.len() && &buf[r.pos..r.pos + 4] == b"SNDA" {
+        r.pos += 4;
+        let n = r.u32()? as usize;
+        for i in 0..n {
+            let flag = r.take(1)?[0];
+            if let Some(rcv_id) = order.get(i) {
+                if let Some(q) = st.by_rcv.get_mut(rcv_id) {
+                    q.snd_auth_x = flag == 1;
+                }
+            }
+        }
+    }
+    // optional MSGF1 trailer (absent in older snapshots): per-message ts/flags.
+    if r.pos + 5 <= buf.len() && &buf[r.pos..r.pos + 5] == b"MSGF1" {
+        r.pos += 5;
+        let nqs = r.u32()? as usize;
+        for i in 0..nqs {
+            let nm = r.u32()? as usize;
+            let mut meta: Vec<(Vec<u8>, i64, bool)> = Vec::with_capacity(nm);
+            for _ in 0..nm {
+                let mid = r.bytes()?;
+                let ts = i64::from_be_bytes(r.take(8)?.try_into().ok()?);
+                let flags = r.take(1)?[0] != 0;
+                meta.push((mid, ts, flags));
+            }
+            if let Some(rcv_id) = order.get(i) {
+                if let Some(q) = st.by_rcv.get_mut(rcv_id) {
+                    for (mid, ts, flags) in meta {
+                        if let Some(m) = q.messages.iter_mut().find(|m| m.msg_id == mid) {
+                            m.ts = ts;
+                            m.flags = flags;
+                        }
+                    }
+                }
+            }
+        }
     }
     Some(st)
 }

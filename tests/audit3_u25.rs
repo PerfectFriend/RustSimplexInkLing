@@ -17,6 +17,7 @@ fn mk_queue(rcv: &[u8], snd: &[u8]) -> Queue {
         rcv_auth_raw: [7u8; 32],
         rcv_auth_x: true,
         snd_auth: None,
+        snd_auth_x: false,
         rcv_dh_secret: [9u8; 32],
         messages: VecDeque::new(),
         subscriber: None,
@@ -24,6 +25,8 @@ fn mk_queue(rcv: &[u8], snd: &[u8]) -> Queue {
         ntf_auth_raw: None,
         rcv_ntf_dh_secret: None,
         ntf_subscriber: None,
+        queue_mode: None,
+        link: None,
     }
 }
 

@@ -74,7 +74,7 @@ fn onion_two_hop_roundtrip() {
     };
     // decrypt the MSG body with the queue DH secret (as in tests/proxy.rs)
     let secret = x25519_dh(&rcv_dh.secret, &x25519_public(parse_spki(&ids_dh(&ids)).unwrap().1));
-    let plain = smp_rs::server::decrypt_for_recipient(&secret, &msg_id, &enc_body).expect("decrypt MSG");
+    let plain = smp_rs::server::decrypt_rcv_msg(&secret, &msg_id, &enc_body).map(|(_, _, b)| b).expect("decrypt MSG");
     assert_eq!(plain, body);
 
     // ACK through the same onion chain
@@ -195,7 +195,7 @@ fn client_onion_send_uses_existing_connection() {
         other => panic!("expected MSG, got {other:?}"),
     };
     let secret = x25519_dh(&rcv_dh.secret, &x25519_public(parse_spki(&ids_dh(&ids)).unwrap().1));
-    let plain = smp_rs::server::decrypt_for_recipient(&secret, &msg_id, &enc_body).expect("decrypt MSG");
+    let plain = smp_rs::server::decrypt_rcv_msg(&secret, &msg_id, &enc_body).map(|(_, _, b)| b).expect("decrypt MSG");
     assert_eq!(plain, body);
 }
 
@@ -287,7 +287,7 @@ fn onion_three_hop_roundtrip() {
         other => panic!("expected MSG, got {other:?}"),
     };
     let secret = x25519_dh(&rcv_dh.secret, &x25519_public(parse_spki(&ids_dh(&ids)).unwrap().1));
-    let plain = smp_rs::server::decrypt_for_recipient(&secret, &msg_id, &enc_body).expect("decrypt MSG");
+    let plain = smp_rs::server::decrypt_rcv_msg(&secret, &msg_id, &enc_body).map(|(_, _, b)| b).expect("decrypt MSG");
     assert_eq!(plain, body);
 }
 

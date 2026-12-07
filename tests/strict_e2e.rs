@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use smp_rs::client::Client;
 use smp_rs::crypto::*;
 use smp_rs::protocol::*;
-use smp_rs::server::{decrypt_for_recipient, spawn_engine, Engine};
+use smp_rs::server::{decrypt_rcv_msg, spawn_engine, Engine};
 
 fn start_plain() -> SocketAddr {
     let e = Engine::bind_plain("127.0.0.1:0").unwrap();
@@ -56,7 +56,7 @@ fn strict_block_e2e_ping_new() {
         BrokerMsg::Msg { msg_id, body } => (msg_id.clone(), body.clone()),
         other => panic!("expected MSG, got {other:?}"),
     };
-    let plain = decrypt_for_recipient(&secret, &msg_id, &enc_body).expect("decrypt MSG");
+    let plain = decrypt_rcv_msg(&secret, &msg_id, &enc_body).map(|(_, _, b)| b).expect("decrypt MSG");
     assert_eq!(plain, body);
 
     let a = c.request(Command::Ack(msg_id), rcv_id.clone(), Some(&rcv_auth)).expect("ACK");
