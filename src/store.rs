@@ -206,7 +206,7 @@ pub fn snapshot_bytes(st: &ServerState) -> Vec<u8> {
     for q in link_qs {
         put_bytes(&mut out, &q.rcv_id);
         out.push(q.queue_mode.unwrap_or(0));
-        let l = q.link.as_ref().expect("filtered");
+        let Some(l) = q.link.as_ref() else { continue; };
         put_bytes(&mut out, &l.link_id);
         put_bytes(&mut out, &l.enc_fixed);
         put_bytes(&mut out, &l.enc_user);
