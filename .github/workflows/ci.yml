@@ -61,6 +61,9 @@ jobs:
       - name: Install OpenSSL and NASM (Windows)
         if: runner.os == 'Windows'
         run: choco install openssl nasm --yes --no-progress
+      - name: Export OpenSSL dir (Windows)
+        if: runner.os == 'Windows'
+        run: echo "OPENSSL_DIR=C:\Program Files\OpenSSL" >> $env:GITHUB_ENV
       - name: Tests
         run: cargo test --locked
 
