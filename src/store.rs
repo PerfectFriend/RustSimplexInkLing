@@ -577,8 +577,14 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .unwrap_or_else(|| "store".to_string());
     let tmp = path.with_file_name(format!(".{name}.tmp{}-{seq}", std::process::id()));
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&tmp)?;
+        let mut oo = fs::OpenOptions::new();
+        oo.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            oo.mode(0o600);
+        }
+        let mut f = oo.open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
     }
