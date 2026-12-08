@@ -17,7 +17,7 @@ use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
 use openssl::pkey::{PKey, Private};
 use openssl::ssl::{
-    Ssl, SslAcceptor, SslConnector, SslMethod, SslOptions, SslVerifyMode, SslVersion,
+    Ssl, SslAcceptor, SslConnector, SslMethod, SslVerifyMode, SslVersion,
 };
 use openssl::x509::{X509NameBuilder, X509};
 
@@ -72,24 +72,32 @@ fn openssl_finished_is_the_upstream_channel_binding() {
     acceptor.set_certificate(&cert).unwrap();
     acceptor.set_private_key(&pkey).unwrap();
     acceptor.set_min_proto_version(Some(SslVersion::TLS1_3)).unwrap();
-    // No session tickets: otherwise the server may still be writing a NewSessionTicket
-    // when the client (which considers the handshake done) closes the socket; on
-    // Windows that close becomes an RST (unread received data) and abort()s the
-    // in-flight accept() with WSAECONNABORTED (10053).
-    acceptor.set_options(SslOptions::NO_TICKET);
     let acceptor = acceptor.build();
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let (tcp, _) = listener.accept().unwrap();
-        let stream = acceptor.accept(tcp).unwrap();
+        let mut stream = acceptor.accept(tcp).unwrap();
         let mut buf = [0u8; 64];
         let n = stream.ssl().peer_finished(&mut buf);
+        // Tell the client our post-handshake writes (TLS 1.3 NewSessionTicket) are done.
+        // On Windows a client that closes a socket with unread received data sends RST,
+        // which would abort our accept()/write with WSAECONNABORTED (10053).
+        use std::io::Write as _;
+        let _ = stream.write_all(&[0xA5]);
         buf[..n].to_vec()
     });
 
-    let client = openssl_client(addr);
+    let mut client = openssl_client(addr);
+    // Wait until the server has finished accept() and any post-handshake writes.
+    use std::io::Read as _;
+    client
+        .get_ref()
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut sig = [0u8; 1];
+    let _ = client.read_exact(&mut sig);
     let mut buf = [0u8; 64];
     let n = client.ssl().finished(&mut buf);
     let own = buf[..n].to_vec();
