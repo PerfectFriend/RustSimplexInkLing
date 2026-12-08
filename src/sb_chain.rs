@@ -114,8 +114,7 @@ pub fn strict_keys(session_id: &[u8], secret: &[u8], client: bool) -> Result<([u
 pub fn write_block_encrypted<W: Write>(w: &mut W, ck: &mut [u8; 32], encoded_block: &[u8]) -> std::io::Result<()> {
     let (next, ct) = encrypt_block(ck, encoded_block).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     *ck = next;
-    w.write_all(&ct)?;
-    w.flush()
+    crate::transport::write_all_tol(w, &ct)
 }
 
 pub fn read_block_encrypted<R: Read>(r: &mut R, ck: &mut [u8; 32]) -> std::io::Result<Vec<u8>> {

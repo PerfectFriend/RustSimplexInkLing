@@ -325,7 +325,15 @@ pub fn write_all_tol(w: &mut impl Write, buf: &[u8]) -> std::io::Result<()> {
             Err(e) => return Err(e),
         }
     }
-    w.flush()
+    loop {
+        match w.flush() {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Tolerant read_exact: retries on WouldBlock/TimedOut until the buffer is full.

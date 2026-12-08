@@ -61,10 +61,10 @@ impl Write for PumpStream {
     }
 }
 impl PumpStream {
-    fn set_read_timeout(&self, d: Option<Duration>) -> std::io::Result<()> {
+    fn set_nonblocking(&self, on: bool) -> std::io::Result<()> {
         match self {
-            PumpStream::Plain(s) => s.set_read_timeout(d),
-            PumpStream::Tls(s) => s.get_ref().set_read_timeout(d),
+            PumpStream::Plain(s) => s.set_nonblocking(on),
+            PumpStream::Tls(s) => s.get_ref().set_nonblocking(on),
         }
     }
 }
@@ -1257,7 +1257,11 @@ pub fn handle_conn(
         }
     } else { (None, None) };
     // --- phase 2: poll pump ---
-    stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+    // Non-blocking socket: the pump polls (2 ms) and tolerates WouldBlock on both
+    // read and write. SO_RCVTIMEO is unusable under OpenSSL on Windows (a poll
+    // read timeout surfaces as SSL_R_UNEXPECTED_EOF-style fatal errors, not
+    // WouldBlock), so the pump must never rely on socket timeouts.
+    stream.set_nonblocking(true)?;
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let mut rbuf = vec![0u8; BLOCK_SIZE];
     let mut rpos = 0usize;
