@@ -1420,8 +1420,16 @@ pub fn handle_conn(
             }
             Err(e)
                 if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut => {}
-            Err(_) => break,
+                    || e.kind() == std::io::ErrorKind::TimedOut
+                    // WSAETIMEDOUT can surface through OpenSSL's SYSCALL path with a
+                    // non-timeout ErrorKind; treat it as our poll timeout too.
+                    || e.raw_os_error() == Some(10060) => {}
+            Err(e) => {
+                if std::env::var_os("SMP_DEBUG").is_some() {
+                    eprintln!("[engine] pump read fatal: kind={:?} os={:?}: {e}", e.kind(), e.raw_os_error());
+                }
+                break;
+            }
         }
         thread::sleep(Duration::from_millis(2));
     }
