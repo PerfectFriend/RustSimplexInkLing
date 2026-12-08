@@ -73,17 +73,7 @@ jobs:
           echo "OPENSSL_DIR=C:\Program Files\OpenSSL" >> $env:GITHUB_ENV
           echo "OPENSSL_LIB_DIR=$libDir" >> $env:GITHUB_ENV
           echo "OPENSSL_INCLUDE_DIR=C:\Program Files\OpenSSL\include" >> $env:GITHUB_ENV
-      - name: Tests (macOS)
-        if: runner.os == 'macOS'
-        run: cargo test --locked
-      - name: Tests (Windows)
-        # cl.exe cannot assemble sha2-asm's GNU .S sources (sntrup761 pulls in
-        # sha2/asm unconditionally on x86_64); clang-cl handles them (verified
-        # locally). LLVM is preinstalled on the runner (C:\Program Files\LLVM).
-        if: runner.os == 'Windows'
-        env:
-          CC: clang-cl
-          CXX: clang-cl
+      - name: Tests
         run: cargo test --locked
 
   no-default-features:

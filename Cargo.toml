@@ -118,3 +118,11 @@ opt-level = 2
 
 [target.'cfg(not(windows))'.dependencies]
 sha2 = { version = "0.10", features = ["asm"] }
+
+# Vendor sntrup761 with a one-line target-gate patch: upstream unconditionally
+# enables sha2's `asm` feature on x86_64 Windows, but sha2-asm cannot be built
+# there (MSVC rejects its GNU .S; the crate also compile_error!()s on Windows).
+# The vendored copy gates the asm backend on not(windows); Windows gets the
+# portable SHA-2 — same as this crate's own cfg(not(windows)) sha2 handling.
+[patch.crates-io]
+sntrup761 = { path = "vendor/sntrup761-0.4.0" }

@@ -1525,8 +1525,6 @@ dependencies = [
 [[package]]
 name = "sntrup761"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7fadfbd0a7d18ce7b04ed753c018a3e5d2ac2b3603f70507cd84012e76fa8a8"
 dependencies = [
  "rand",
  "rand_chacha",
