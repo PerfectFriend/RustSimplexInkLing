@@ -194,22 +194,35 @@ fn main() {
 
     // Graceful shutdown on SIGINT/SIGTERM: flip the flag; the engine's accept
     // loop wakes via its self-connecting watcher and returns.
-    let flag = Arc::clone(&shutdown);
-    let mut signals = match signal_hook::iterator::Signals::new([
-        signal_hook::consts::SIGINT,
-        signal_hook::consts::SIGTERM,
-    ]) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("[ntf-server] signal setup failed: {e}");
-            std::process::exit(1);
+    #[cfg(unix)]
+    {
+        let flag = Arc::clone(&shutdown);
+        let mut signals = match signal_hook::iterator::Signals::new([
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGTERM,
+        ]) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("[ntf-server] signal setup failed: {e}");
+                std::process::exit(1);
+            }
+        };
+        std::thread::spawn(move || {
+            if signals.forever().next().is_some() {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+    }
+    #[cfg(not(unix))]
+    {
+        // signal-hook's iterator API is unix-only; register the flag directly
+        // (Ctrl+C). Failure is non-fatal: the server runs, just without
+        // graceful shutdown on Ctrl+C.
+        let flag = Arc::clone(&shutdown);
+        if let Err(e) = signal_hook::flag::register(signal_hook::consts::SIGINT, flag) {
+            eprintln!("[ntf-server] SIGINT handler unavailable: {e}");
         }
-    };
-    std::thread::spawn(move || {
-        if signals.forever().next().is_some() {
-            flag.store(true, Ordering::SeqCst);
-        }
-    });
+    }
 
     if let Err(e) = handle.join() {
         eprintln!("[ntf-server] engine thread panicked: {e:?}");
