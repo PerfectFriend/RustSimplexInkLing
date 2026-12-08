@@ -63,7 +63,16 @@ jobs:
         run: choco install openssl nasm --yes --no-progress
       - name: Export OpenSSL dir (Windows)
         if: runner.os == 'Windows'
-        run: echo "OPENSSL_DIR=C:\Program Files\OpenSSL" >> $env:GITHUB_ENV
+        shell: pwsh
+        run: |
+          # slproweb installers put the import libs in a versioned VC subdir
+          # (e.g. lib\VC\x64\MD) — detect it instead of hardcoding.
+          $libDir = (Get-ChildItem 'C:\Program Files\OpenSSL\lib' -Recurse -Filter 'libssl.lib' |
+                     Select-Object -First 1).DirectoryName
+          Write-Host "Detected OpenSSL lib dir: $libDir"
+          echo "OPENSSL_DIR=C:\Program Files\OpenSSL" >> $env:GITHUB_ENV
+          echo "OPENSSL_LIB_DIR=$libDir" >> $env:GITHUB_ENV
+          echo "OPENSSL_INCLUDE_DIR=C:\Program Files\OpenSSL\include" >> $env:GITHUB_ENV
       - name: Tests
         run: cargo test --locked
 
