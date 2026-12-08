@@ -582,7 +582,14 @@ impl<T: SmpTransport> Agent<T> {
         let secret = self.dh_secret()?;
         for m in &msgs {
             if let BrokerMsg::Msg { msg_id, body } = m {
-                let pt = decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b).ok_or("decrypt failed")?;
+                let pt = decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b);
+                // ACK every consumed MSG (official SMP semantics): the server
+                // returns the next queued message with the ACK response, so an
+                // unacked handshake frame would be re-served on every later ACK.
+                let _ = self
+                    .client
+                    .send_only(Command::Ack(msg_id.clone()), self.rcv_id.clone(), Some(&self.rcv_auth));
+                let pt = pt.ok_or("decrypt failed")?;
                 if let AgentMsg::ConnInfoReply(qs, ci) = parse_agent(&unwrap_envelope(&pt))? {
                     let Some(q0) = qs.first() else { return Err("empty smpQueues in D".into()) };
                     let peer = q0.sender_id.clone();
@@ -647,7 +654,14 @@ impl<T: SmpTransport> Agent<T> {
         let secret = self.dh_secret()?;
         for m in &msgs {
             if let BrokerMsg::Msg { msg_id, body } = m {
-                let pt = decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b).ok_or("decrypt failed")?;
+                let pt = decrypt_rcv_msg(&secret, msg_id, body).map(|(_, _, b)| b);
+                // ACK every consumed MSG (official SMP semantics): the server
+                // returns the next queued message with the ACK response, so an
+                // unacked handshake frame would be re-served on every later ACK.
+                let _ = self
+                    .client
+                    .send_only(Command::Ack(msg_id.clone()), self.rcv_id.clone(), Some(&self.rcv_auth));
+                let pt = pt.ok_or("decrypt failed")?;
                 if matches!(parse_agent(&unwrap_envelope(&pt))?, AgentMsg::Hello { .. }) {
                     self.msg_counter += 1;
                     let hello = encode_agent(&AgentMsg::Hello { msg_id: 0, prev_hash: vec![] }, self.msg_counter, &self.prev_hash);

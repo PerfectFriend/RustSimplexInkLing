@@ -768,6 +768,22 @@ fn dispatch_cmd(
                 return vec![err_np!(t.corr_id.clone(), rcv_id, "AUTH")];
             }
             q.messages.retain(|m| m.msg_id != msg_id);
+            // SMP (simplexmq) ACK semantics: the ACK response carries the NEXT
+            // queued message (consuming it is not allowed — ACK of that message
+            // removes it). If none remains, plain OK. Clients accept either.
+            if let Some(m) = q.messages.front() {
+                match encrypt_rcv_msg(&q.rcv_dh_secret, &m.msg_id, m.ts, m.flags, &m.body) {
+                    Ok(enc) => {
+                        return vec![resp_np!(t.corr_id.clone(), rcv_id, BrokerMsg::Msg {
+                            msg_id: m.msg_id.clone(),
+                            body: enc,
+                        })];
+                    }
+                    Err(_) => {
+                        return vec![err_np!(t.corr_id.clone(), rcv_id, "INTERNAL")];
+                    }
+                }
+            }
             vec![resp_np!(t.corr_id.clone(), rcv_id, BrokerMsg::Ok)]
         }
         Command::Key(k) => {
