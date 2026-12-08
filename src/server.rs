@@ -28,6 +28,47 @@ pub struct QueueLink {
     pub enc_user: Vec<u8>,
 }
 
+/// Connection stream used by the per-connection pump. Keeps the concrete
+/// socket type so the pump can set its 50ms poll read timeout on the *same*
+/// object that performs the reads — a separate try_clone()'d handle does not
+/// reliably share SO_RCVTIMEO with the original across platforms (observed on
+/// Windows: the pump blocked in read() forever and pushes never reached the
+/// peer).
+enum PumpStream {
+    Plain(std::net::TcpStream),
+    Tls(openssl::ssl::SslStream<std::net::TcpStream>),
+}
+impl Read for PumpStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            PumpStream::Plain(s) => s.read(buf),
+            PumpStream::Tls(s) => s.read(buf),
+        }
+    }
+}
+impl Write for PumpStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            PumpStream::Plain(s) => s.write(buf),
+            PumpStream::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            PumpStream::Plain(s) => s.flush(),
+            PumpStream::Tls(s) => s.flush(),
+        }
+    }
+}
+impl PumpStream {
+    fn set_read_timeout(&self, d: Option<Duration>) -> std::io::Result<()> {
+        match self {
+            PumpStream::Plain(s) => s.set_read_timeout(d),
+            PumpStream::Tls(s) => s.get_ref().set_read_timeout(d),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct QueuedMessage {
     pub msg_id: Vec<u8>,
@@ -712,8 +753,14 @@ fn dispatch_cmd(
                 match encrypt_rcv_msg(&q.rcv_dh_secret, &msg_id, msg_ts, flags, &body) {
                     Ok(enc) => {
                         let msg_t = resp_np!(Vec::new(), rcv_id.clone(), BrokerMsg::Msg { msg_id: msg_id.clone(), body: enc });
-                        if let Ok(wire) = encode_transmission(&msg_t) {
-                            let _ = sub.send(wire);
+                        match encode_transmission(&msg_t) {
+                            Ok(wire) => {
+                                if std::env::var_os("SMP_DEBUG").is_some() {
+                                    eprintln!("[engine] push enqueue for {:?} ({} B)", rcv_id, wire.len());
+                                }
+                                let _ = sub.send(wire);
+                            }
+                            Err(e) => eprintln!("[engine] push encode failed for {:?}: {:?}", rcv_id, e),
                         }
                     }
                     Err(_) => {
@@ -1119,7 +1166,7 @@ fn io_err<E: std::fmt::Display>(e: E) -> std::io::Error {
 
 /// Write a batch of pushed wires as a single block (strict-encrypted when chain keys active).
 /// Callers must chunk wires so the padded content fits BLOCK_SIZE (see pump drain loops).
-fn write_push_block(stream: &mut BoxStream, s_snd: Option<&mut [u8; 32]>, wires: &[Vec<u8>]) -> std::io::Result<()> {
+fn write_push_block<S: Write>(stream: &mut S, s_snd: Option<&mut [u8; 32]>, wires: &[Vec<u8>]) -> std::io::Result<()> {
     if let Some(k) = s_snd {
         let raw = encode_block_raw(wires).map_err(io_err)?;
         write_block_encrypted(stream, k, &raw)
@@ -1138,20 +1185,20 @@ pub fn handle_conn(
     strict: Option<bool>,
     allow_local_proxy: bool,
 ) -> std::io::Result<()> {
-    let ctrl = tcp.try_clone()?;
     // U-13: handshake slowloris guard — pre-hello reads/writes are bounded; the
-    // receive pump later lowers the read timeout to its 50 ms poll.
-    ctrl.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    ctrl.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    // receive pump later lowers the read timeout to its 50 ms poll. The timeout
+    // is set on the very object that does the reading (see PumpStream above).
+    tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    tcp.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let mut tls_binding: Option<Vec<u8>> = None;
-    let mut stream: BoxStream = match mode {
-        Mode::Plain => Box::new(tcp),
+    let mut stream = match mode {
+        Mode::Plain => PumpStream::Plain(tcp),
         Mode::Tls(st) => {
             // OpenSSL TLS 1.3 accept; the SMP session id is the client's TLS Finished
             // verify_data (RFC 5929 tls-unique semantics, as in upstream simplexmq).
             let (stream, peer_finished) = st.accept(tcp).map_err(io_err)?;
             tls_binding = Some(peer_finished);
-            Box::new(stream)
+            PumpStream::Tls(stream)
         }
     };
     // in TLS mode sessionId = TLS channel binding; in plain mode it stays empty
@@ -1210,7 +1257,7 @@ pub fn handle_conn(
         }
     } else { (None, None) };
     // --- phase 2: poll pump ---
-    ctrl.set_read_timeout(Some(Duration::from_millis(50)))?;
+    stream.set_read_timeout(Some(Duration::from_millis(50)))?;
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let mut rbuf = vec![0u8; BLOCK_SIZE];
     let mut rpos = 0usize;
@@ -1221,6 +1268,9 @@ pub fn handle_conn(
             pushes.push(w);
         }
         if !pushes.is_empty() {
+            if std::env::var_os("SMP_DEBUG").is_some() {
+                eprintln!("[engine] pump draining {} push(es)", pushes.len());
+            }
             // Each push wire can be near BLOCK_SIZE (encrypted MSG body is padded), so a
             // batch of 2+ pushes overflows one block ("pad overflow") and used to kill the
             // connection via `?`. Fix: greedy chunk into as few blocks as fit, one wire
@@ -1232,7 +1282,10 @@ pub fn handle_conn(
                 if chunk_len + wl > BLOCK_SIZE - 2 && !chunk.is_empty() {
                     let owned: Vec<Vec<u8>> = chunk.iter().map(|v| (*v).clone()).collect();
                     let wr = write_push_block(&mut stream, s_snd.as_mut(), &owned);
-                    if wr.is_err() { break; }
+                    if let Err(e) = wr {
+                        eprintln!("[engine] push write failed: {e}");
+                        break;
+                    }
                     chunk.clear();
                     chunk_len = 1;
                 }
@@ -1331,7 +1384,10 @@ pub fn handle_conn(
                             } else {
                                 write_block(&mut stream, &out)
                             };
-                            if wr.is_err() { break; }
+                            if let Err(e) = wr {
+                        eprintln!("[engine] push write failed: {e}");
+                        break;
+                    }
                             start = end;
                         }
                     }

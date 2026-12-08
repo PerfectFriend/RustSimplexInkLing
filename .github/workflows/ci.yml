@@ -75,6 +75,8 @@ jobs:
           echo "OPENSSL_INCLUDE_DIR=C:\Program Files\OpenSSL\include" >> $env:GITHUB_ENV
       - name: Tests
         run: cargo test --locked
+        env:
+          SMP_DEBUG: "1"   # TEMP: diagnose windows pump push-delivery; remove after green
 
   no-default-features:
     name: check (no-default-features)
