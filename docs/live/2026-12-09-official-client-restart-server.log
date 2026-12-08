@@ -1,0 +1,53 @@
+[smp-server] TLS 1.3 listening on 127.0.0.1:5392 (SMP v23, ALPN smp/1)
+[smp-server] router address: smp://Eioz4fMFf34yQM0Axlwb8RDDvVCTMvWxNYxaH7eQcM8@localhost:5392
+[engine] client hello: v=23 proxy=false auth=true
+[engine] strict eval: strict=None v=23 enabled=true sess_secret=true hk_len=32
+[engine] block: 1 wire(s), lens [111]
+[engine] dispatch cmd="SUB" ent_len=16
+[engine] resp corr_id=[aa, b0, b1, d7, cf, e0, 76, 51, d9, 0f, 6c, 9c, ea, f5, 6c, e7, 2f, 1d, 11, 3e, ac, 13, e5, 24] ent_len=16 cmd="SOK 0" wire_len=48 head=00 18 aa b0 b1 d7 cf e0 76 51 d9 0f 6c 9c ea f5 6c e7 2f 1d 11 3e ac 13 e5 24 10 9b 88 a9 fe be bd bf 55 b2 fb a4 c4 78 f5 ff cd 53 4f 4b 20 30
+[engine] resp corr_id=[] ent_len=16 cmd="MSG .jP~..e.......[.2..z" wire_len=16168 head=00 00 10 9b 88 a9 fe be bd bf 55 b2 fb a4 c4 78 f5 ff cd 4d 53 47 20 18 6a 50 7e 84 94 65 f1 ae e7 9b c8 e1 a0 5b d3 32 d4 82 7a 53 2c 50 70 d8
+[engine] block: 1 wire(s), lens [16182]
+[engine] dispatch cmd="SEND T ..0K.....A....G^#" ent_len=24
+[engine] resp corr_id=[c6, ac, e3, 40, c0, 35, 73, 20, a9, 3d, 4b, ae, 25, 4f, b0, 40, 3e, c4, b7, 55, e2, 5d, a2, 9b] ent_len=24 cmd="OK" wire_len=53 head=00 18 c6 ac e3 40 c0 35 73 20 a9 3d 4b ae 25 4f b0 40 3e c4 b7 55 e2 5d a2 9b 18 78 4b 08 fa 98 94 19 cc 9f 6e ff fe 73 76 3d 01 1c 26 50 45 61
+[engine] block: 1 wire(s), lens [137]
+[engine] dispatch cmd="ACK .jP~..e....[.2.z" ent_len=16
+[engine] resp corr_id=[23, 27, 19, 15, 7d, f2, e8, 56, 3e, 2a, b5, e6, f0, 74, d4, 8d, bb, f5, 41, be, 2a, db, 99, 96] ent_len=16 cmd="OK" wire_len=45 head=00 18 23 27 19 15 7d f2 e8 56 3e 2a b5 e6 f0 74 d4 8d bb f5 41 be 2a db 99 96 10 9b 88 a9 fe be bd bf 55 b2 fb a4 c4 78 f5 ff cd 4f 4b
+[smp-server] TLS 1.3 listening on 127.0.0.1:5392 (SMP v23, ALPN smp/1)
+[smp-server] router address: smp://Eioz4fMFf34yQM0Axlwb8RDDvVCTMvWxNYxaH7eQcM8@localhost:5392
+[engine] client hello: v=23 proxy=false auth=true
+[engine] strict eval: strict=None v=23 enabled=true sess_secret=true hk_len=32
+[engine] block: 1 wire(s), lens [111]
+[engine] dispatch cmd="SUB" ent_len=16
+[engine] resp corr_id=[b7, 62, 47, e4, 7e, 60, 8d, f3, 89, e1, 4c, a6, 94, e4, 86, bf, 0c, d1, 31, b9, f8, 21, 5d, a2] ent_len=16 cmd="SOK 0" wire_len=48 head=00 18 b7 62 47 e4 7e 60 8d f3 89 e1 4c a6 94 e4 86 bf 0c d1 31 b9 f8 21 5d a2 10 82 16 40 01 29 5e d6 34 8d 10 b3 56 78 0b 07 97 53 4f 4b 20 30
+[engine] resp corr_id=[] ent_len=16 cmd="MSG ......l..X.@...'.2.w" wire_len=16168 head=00 00 10 82 16 40 01 29 5e d6 34 8d 10 b3 56 78 0b 07 97 4d 53 47 20 18 b3 8f dd 00 f4 6c a5 c3 58 a6 40 90 ee d9 27 0c 32 07 77 88 97 24 9d 39
+[engine] block: 1 wire(s), lens [137]
+[engine] dispatch cmd="ACK ......l..X.@...'.2.w" ent_len=16
+[engine] resp corr_id=[90, 62, c9, 7a, 2a, 68, d3, ad, 22, 2e, 68, 2b, d0, ad, 12, 44, 9f, 48, 4b, 25, af, 06, aa, 7c] ent_len=16 cmd="OK" wire_len=45 head=00 18 90 62 c9 7a 2a 68 d3 ad 22 2e 68 2b d0 ad 12 44 9f 48 4b 25 af 06 aa 7c 10 82 16 40 01 29 5e d6 34 8d 10 b3 56 78 0b 07 97 4f 4b
+[engine] block: 1 wire(s), lens [16182]
+[engine] dispatch cmd="SEND F ..0.mG8....4(..." ent_len=24
+[engine] resp corr_id=[88, 95, ba, 45, fb, af, dd, 3e, 40, e4, 29, 1e, e5, 4a, 5f, a8, 40, df, f2, ed, 5a, 2f, ed, 08] ent_len=24 cmd="OK" wire_len=53 head=00 18 88 95 ba 45 fb af dd 3e 40 e4 29 1e e5 4a 5f a8 40 df f2 ed 5a 2f ed 08 18 dd ba 7b 92 fc 44 d2 0c 22 8b 0a 7e 5b 0b d4 6e ec 4b e1 f0 5f
+[engine] client hello: v=23 proxy=false auth=true
+[engine] strict eval: strict=None v=23 enabled=true sess_secret=true hk_len=32
+[engine] block: 1 wire(s), lens [111]
+[engine] dispatch cmd="SUB" ent_len=16
+[engine] resp corr_id=[41, da, 83, 6d, 4c, d2, c7, b8, a9, b5, db, 96, f0, 2b, 47, ef, e5, 72, 6e, bf, 72, 5f, 5e, f9] ent_len=16 cmd="SOK 0" wire_len=48 head=00 18 41 da 83 6d 4c d2 c7 b8 a9 b5 db 96 f0 2b 47 ef e5 72 6e bf 72 5f 5e f9 10 82 16 40 01 29 5e d6 34 8d 10 b3 56 78 0b 07 97 53 4f 4b 20 30
+[engine] block: 1 wire(s), lens [16182]
+[engine] dispatch cmd="SEND T ..0p...a]....\\.." ent_len=24
+[engine] resp corr_id=[4e, ad, 8d, 61, 22, 34, 5c, f9, 3b, 05, 40, ca, d2, 99, f2, d6, 00, ab, fa, 08, 80, 02, 2e, 59] ent_len=24 cmd="OK" wire_len=53 head=00 18 4e ad 8d 61 22 34 5c f9 3b 05 40 ca d2 99 f2 d6 00 ab fa 08 80 02 2e 59 18 dd ba 7b 92 fc 44 d2 0c 22 8b 0a 7e 5b 0b d4 6e ec 4b e1 f0 5f
+[smp-server] TLS 1.3 listening on 127.0.0.1:5392 (SMP v23, ALPN smp/1)
+[smp-server] router address: smp://Eioz4fMFf34yQM0Axlwb8RDDvVCTMvWxNYxaH7eQcM8@localhost:5392
+[engine] client hello: v=23 proxy=false auth=true
+[engine] strict eval: strict=None v=23 enabled=true sess_secret=true hk_len=32
+[engine] block: 1 wire(s), lens [111]
+[engine] dispatch cmd="SUB" ent_len=16
+[engine] resp corr_id=[1a, 68, 3e, d2, 45, 6a, 4e, 3e, e4, 1f, b5, 4d, 02, 4e, 7c, 99, 20, 11, d3, fc, f1, 0c, 25, 16] ent_len=16 cmd="SOK 0" wire_len=48 head=00 18 1a 68 3e d2 45 6a 4e 3e e4 1f b5 4d 02 4e 7c 99 20 11 d3 fc f1 0c 25 16 10 9b 88 a9 fe be bd bf 55 b2 fb a4 c4 78 f5 ff cd 53 4f 4b 20 30
+[engine] resp corr_id=[] ent_len=16 cmd="MSG .XL....t..........T." wire_len=16168 head=00 00 10 9b 88 a9 fe be bd bf 55 b2 fb a4 c4 78 f5 ff cd 4d 53 47 20 18 58 4c 91 d0 9c cf 74 f4 b4 a5 85 86 1d a0 14 ec c6 54 8f 6e 8b 2e c3 2d
+[engine] block: 1 wire(s), lens [137]
+[engine] dispatch cmd="ACK .XL...t..........T." ent_len=16
+[engine] resp corr_id=[67, 8d, 24, dd, eb, 68, 3a, 67, 05, 02, 45, 3a, c1, 0b, 58, 96, c5, 4d, 16, 76, 39, af, e1, 5a] ent_len=16 cmd="MSG .<.:..xr.G..v..vg..." wire_len=16192 head=00 18 67 8d 24 dd eb 68 3a 67 05 02 45 3a c1 0b 58 96 c5 4d 16 76 39 af e1 5a 10 9b 88 a9 fe be bd bf 55 b2 fb a4 c4 78 f5 ff cd 4d 53 47 20 18
+[engine] block: 1 wire(s), lens [137]
+[engine] dispatch cmd="ACK .<.:..xr.G..v..vg..." ent_len=16
+[engine] resp corr_id=[1d, 49, b0, 48, 8f, 49, f6, 83, 05, d3, 56, 72, e2, 21, f1, 88, a8, ca, 4e, 48, ee, b4, e9, 86] ent_len=16 cmd="OK" wire_len=45 head=00 18 1d 49 b0 48 8f 49 f6 83 05 d3 56 72 e2 21 f1 88 a8 ca 4e 48 ee b4 e9 86 10 9b 88 a9 fe be bd bf 55 b2 fb a4 c4 78 f5 ff cd 4f 4b
+[engine] block: 1 wire(s), lens [16182]
+[engine] dispatch cmd="SEND F ..0. .../....o..." ent_len=24
+[engine] resp corr_id=[c9, 85, 2a, e4, f6, 02, 53, 76, 94, d9, 4e, d7, dc, c6, 25, 16, 16, bc, 08, b7, eb, 37, de, 61] ent_len=24 cmd="OK" wire_len=53 head=00 18 c9 85 2a e4 f6 02 53 76 94 d9 4e d7 dc c6 25 16 16 bc 08 b7 eb 37 de 61 18 78 4b 08 fa 98 94 19 cc 9f 6e ff fe 73 76 3d 01 1c 26 50 45 61

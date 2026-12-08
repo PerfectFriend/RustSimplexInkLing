@@ -1,0 +1,129 @@
+Official simplex-chat -> our smp-server: bidirectional chat and restart persistence
+Run: 2026-12-08/09 (local test host)
+Gate: official simplex-chat v7.1.5.0 -> our Rust smp-server, TLS 1.3, SMP v23, single relay.
+This is NOT a stock-server, public-relay, multi-relay, proxy, or group test.
+
+RESULT: PASS
+- Bob -> Alice direct message was delivered and decrypted by the official client.
+- Bob -> Alice message sent while Alice was offline survived a full smp-server process restart and was delivered on Alice's next connection.
+- Alice -> Bob message sent while Bob was offline survived another full smp-server process restart and was delivered on Bob's next connection.
+- The server retained its smp:// identity across both restarts.
+
+HARNESS (kept outside the repository)
+  /home/thomas/soak/interop/simplex-chat                  # v7.1.5.0
+  /home/thomas/soak/interop/itest7-{alice,bob}_{chat,agent}.db
+  /home/thomas/soak/interop/itest-store-lkey.smp
+  /home/thomas/build/cache/cargo-target/release/smp-server
+  bind 127.0.0.1:5392, TLS host localhost
+  smp://Eioz4fMFf34yQM0Axlwb8RDDvVCTMvWxNYxaH7eQcM8@127.0.0.1:5392
+
+SERVER COMMAND (run from /home/thomas/soak/interop)
+  SMP_DEBUG=1 SMP_ALLOW_LOCAL_PROXY=1 \
+  /home/thomas/build/cache/cargo-target/release/smp-server \
+    --store itest-store-lkey.smp --store-key-file itest.key \
+    --bind 127.0.0.1:5392 --tls localhost
+
+SMP_ALLOW_LOCAL_PROXY=1 was needed only while diagnosing the PRXY path.
+The passing direct-SEND tests do not require a proxied relay path.
+
+DIRECT BOB -> ALICE CHECK
+
+  ./simplex-chat -d itest7-bob \
+    -s "smp://Eioz4fMFf34yQM0Axlwb8RDDvVCTMvWxNYxaH7eQcM8@127.0.0.1:5392" \
+    -e "@Alice interop check 4" -t 10
+
+  rc=0
+  Current user: Bob
+  23:56 @Alice interop check 4
+
+  ./simplex-chat -d itest7-alice \
+    -s "smp://Eioz4fMFf34yQM0Axlwb8RDDvVCTMvWxNYxaH7eQcM8@127.0.0.1:5392" \
+    -e "/contacts" -t 14
+
+  rc=0
+  Current user: Alice
+  Bob
+
+  Alice DB:
+    id=7 sent=0 text='interop check 4' created_at=2026-12-08 22:58:46.602820994
+  Bob DB:
+    id=10 sent=1 text='interop check 4' created_at=2026-12-08 22:56:03.203400907
+
+OFFLINE + RESTART CHECK, BOTH DIRECTIONS
+
+The driver used subprocess.Popen(..., start_new_session=True) for the server,
+subprocess.run(..., timeout=35) for one-shot clients, SIGTERM for each restart,
+and queried both SQLite DBs after each receive. A never-returning server was
+not run as a foreground terminal command.
+
+  1. Start server.
+  2. Bob, while Alice is offline:
+       ./simplex-chat -d itest7-bob -s <ADDR> \
+         -e "@Alice restart persistence bob-to-alice 2026-12-08" -t 10
+     rc=0; output: Current user: Bob
+  3. Stop server; start server with the same store/key/address.
+  4. Alice fetches:
+       ./simplex-chat -d itest7-alice -s <ADDR> -e "/contacts" -t 14
+     rc=0; output: Current user: Alice\nBob
+  5. Alice, while Bob is offline:
+       ./simplex-chat -d itest7-alice -s <ADDR> \
+         -e "@Bob restart persistence alice-to-bob 2026-12-08" -t 10
+     rc=0; output: Current user: Alice
+  6. Stop server; start server with the same store/key/address.
+  7. Bob fetches:
+       ./simplex-chat -d itest7-bob -s <ADDR> -e "/contacts" -t 14
+     rc=0; output: Current user: Bob\nAlice
+
+Driver output:
+  BOB_TO_ALICE_AFTER_RESTART PASS
+  ALICE_TO_BOB_AFTER_RESTART PASS
+  RESTART_PERSISTENCE_BIDIRECTIONAL PASS
+
+SQL EVIDENCE
+
+  itest7-alice_chat.db
+    id=8 sent=0 text='restart persistence bob-to-alice 2026-12-08'
+      created_at=2026-12-08 23:28:26.176765375
+    id=9 sent=1 text='restart persistence alice-to-bob 2026-12-08'
+      created_at=2026-12-08 23:28:40.127853157
+
+  itest7-bob_chat.db
+    id=11 sent=1 text='restart persistence bob-to-alice 2026-12-08'
+      created_at=2026-12-08 23:28:14.988675329
+    id=12 sent=0 text='restart persistence alice-to-bob 2026-12-08'
+      created_at=2026-12-08 23:28:51.36454797
+
+The raw server log from these two restart cycles is in the companion file
+2026-12-09-official-client-restart-server.log. It shows three server starts
+with the same router address, direct SEND -> OK, SUB -> SOK, queued MSG pushes,
+and ACK -> OK. The test server was stopped after evidence collection.
+
+ADDRESS-MATCHING FINDING (important for reproducing)
+
+Using -s ...@localhost:5392 while the existing queues are pinned to
+127.0.0.1:5392 made the official client route Bob's send through
+PRXY 127.0.0.1 5392 instead of direct SEND. Using the exact stored relay
+address ...@127.0.0.1:5392 made the same client issue direct SEND, which
+was delivered. This is a client routing decision, not a TLS failure.
+
+OPEN DEFECT FOUND ON THE PRXY PATH (not hidden by the direct-SEND pass)
+
+1. With local proxying disabled, our guard returned ERR PROXY port not allowed
+   for port 5392. That is the documented SSRF/policy guard, not a wire parser
+   failure. SMP_ALLOW_LOCAL_PROXY=1 is the explicit local-test override.
+2. With the override enabled, our server returned PKEY, but the official client
+   sent no PFWD. Current RustSimplex PKEY encoding puts a bare X25519 SPKI in
+   cert_key. The checked-in spec (simplex-messaging.md, proxySessionKey) requires
+   sessionId, version range, certChain and signedKey. The official client needs
+   the destination certificate chain and signed session key to validate the
+   fingerprint before PFWD. Therefore official-client PRXY/PFWD interop remains
+   FAIL/unimplemented; direct same-relay SEND does not exercise this path.
+
+REMAINING B2 SCOPE
+
+- Group creation/invitation/messages: not tested here.
+- Agent command matrix and NeXX <-> our server: not tested here.
+- Official client -> our server through PRXY/PFWD: fails as described above.
+- Public relay/stock server/multi-relay: separate gates, not claimed.
+- 72-hour/10k soak: not claimed; this host previously exhausted client RAM
+  around 6.0-6.4k connections while the server showed no ping failures.
