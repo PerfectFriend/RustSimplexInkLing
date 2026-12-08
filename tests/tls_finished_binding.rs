@@ -17,7 +17,7 @@ use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
 use openssl::pkey::{PKey, Private};
 use openssl::ssl::{
-    Ssl, SslAcceptor, SslConnector, SslMethod, SslVerifyMode, SslVersion,
+    Ssl, SslAcceptor, SslConnector, SslMethod, SslOptions, SslVerifyMode, SslVersion,
 };
 use openssl::x509::{X509NameBuilder, X509};
 
@@ -72,6 +72,11 @@ fn openssl_finished_is_the_upstream_channel_binding() {
     acceptor.set_certificate(&cert).unwrap();
     acceptor.set_private_key(&pkey).unwrap();
     acceptor.set_min_proto_version(Some(SslVersion::TLS1_3)).unwrap();
+    // No session tickets: otherwise the server may still be writing a NewSessionTicket
+    // when the client (which considers the handshake done) closes the socket; on
+    // Windows that close becomes an RST (unread received data) and abort()s the
+    // in-flight accept() with WSAECONNABORTED (10053).
+    acceptor.set_options(SslOptions::NO_TICKET);
     let acceptor = acceptor.build();
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
