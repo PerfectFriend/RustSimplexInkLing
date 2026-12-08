@@ -747,6 +747,15 @@ pub fn lock_store(path: &Path) -> std::io::Result<StoreLock> {
 ///
 /// `Ok(None)` means another process holds it — the caller decides whether that
 /// is an error (a second relay on the same store) or a normal condition.
+/// Is the error from try_lock_* just "another process holds the lock"?
+/// Unix reports WouldBlock (flock/fcntl) and some platforms PermissionDenied;
+/// Windows' LockFileEx reports ERROR_LOCK_VIOLATION (33) as ErrorKind::Uncategorized.
+fn is_lock_contended(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::WouldBlock
+        || e.kind() == std::io::ErrorKind::PermissionDenied
+        || e.raw_os_error() == Some(33) // ERROR_LOCK_VIOLATION (Windows)
+}
+
 pub fn try_lock_store(path: &Path) -> std::io::Result<Option<StoreLock>> {
     let file = open_lock_file(path)?;
     match file.try_lock_exclusive() {
@@ -754,7 +763,7 @@ pub fn try_lock_store(path: &Path) -> std::io::Result<Option<StoreLock>> {
             file,
             path: lock_path(path),
         })),
-        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+        Err(e) if is_lock_contended(&e) => Ok(None),
         Err(e) => Err(e),
     }
 }
