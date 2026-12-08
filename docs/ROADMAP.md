@@ -1,5 +1,6 @@
 # ROADMAP — simplex-rs
 
+> **Ревизия 20 (2026-12-08):** Windows CI зелёный (nonblocking pump WSAECONNABORTED-фикс, `ERROR_LOCK_VIOLATION` в try_lock, гонка NewSessionTicket в TLS-тесте), `SMP_DEBUG` из workflow убран; 227 тестов. План: §9 в `plans/2026-12-05-v1.0-readiness-master.md`.
 > **Обновлено 2026-12-04 (ревизия 19):** R3.1 закрыт — `docs/state-machine.md` + property-тесты reconnect-политики; PRXY переписан по ABNF (R2.7); XFTP (R2.6) и wire-codec Maybe исправлены ранее в тот же день. 220 тестов, clippy clean. MSRV → 1.88.
 > Актуальный план: **`docs/plans/2026-12-04-evolution-v2.md`** (supersedes 2026-12-03 final-evolution).
 >

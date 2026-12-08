@@ -1,0 +1,25 @@
+smp-rs — Rust implementation of the SimpleX Messaging Protocol
+Copyright (c) smp-rs contributors
+
+License: MIT (see LICENSE).
+
+Clean-room statement
+--------------------
+This project is a clean-room reimplementation of the SimpleX Messaging
+Protocol based on:
+
+  * the public protocol specification included in this repository
+    (docs/, spec/ — excerpted from the public SimpleX specification);
+  * the published wire behavior of the official implementation, verified by
+    black-box interoperability testing against the public relay network.
+
+No source code of the AGPL-3.0-licensed reference implementation
+(`simplexmq`, Simon Wikon, github.com/simplex-chat/simplexmq) has been
+copied, translated, or derived into this repository. The `simplexmq/`
+directory, when present, is an unmodified git submodule of the upstream
+repository kept solely as a wire-format reference; it is not part of the
+distributed crate (`cargo package` does not include it) and is not a build
+dependency.
+
+Verification: git-submodule entries carry mode 160000; all build and test
+artifacts derive exclusively from this repository's sources.

@@ -23,7 +23,7 @@
   <a href="https://crates.io/crates/smp-rs"><img src="https://img.shields.io/crates/v/smp-rs.svg?style=flat" alt="crates.io" /></a>
   <a href="https://docs.rs/smp-rs"><img src="https://img.shields.io/docsrs/smp-rs.svg?style=flat" alt="docs.rs" /></a>
   <a href="https://github.com/PerfectFriend/RustSimplex/releases"><img src="https://img.shields.io/github/release/PerfectFriend/RustSimplex.svg?style=flat" alt="release" /></a>
-  <img src="https://img.shields.io/badge/published-crates.io-1.0.0-c4742e?style=flat-square" alt="published" />
+  <img src="https://img.shields.io/badge/published-crates.io-0.99.3-c4742e?style=flat-square" alt="published" />
 </p>
 
 ---

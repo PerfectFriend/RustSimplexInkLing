@@ -12,7 +12,7 @@
   писал chain key, nonce, DH-секрет и `eph_priv` по жёстко прошитому dev-пути
   (`target/smp_debug/`) и в `/tmp`. Оставлен только feature-gated (`debug-dump`) и 0600 `SMP_DUMP_RAW`;
   `SMP_DEBUG` (metadata-only stderr) оставлен. Секреты больше не пишутся на диск ни при каких env.
-- `PinVerifier`: сравнение пинов `[u8;32]` переведено на constant-time (`crate::crypto::ct_eq32`);
+- `PinVerifier`: сверка pin выполняется внутри `verify_pinned_chain` (src/transport.rs): SHA-256 DER-скип сертификата в цепочке, якорь — pinned CA (или self-pinned leaf); путь от leaf к якорю проверяет OpenSSL (`X509StoreContext::verify_cert`: валидность, подписи, CA-констрейнты, назначение). Сравнения секретов нет — pin публичен (хэш публичного CA), поэтому constant-time здесь не нужен; бывший `ct_eq32` удалён как мёртвый код;
   раньше — `!=` над массивами (ранний выход).
 - `simplex_secretbox_open` проверен: тег сравнивается XOR-аккумуляцией без early-exit.
 - License audit всех 167 зависимостей (`cargo metadata`): permissive only;
