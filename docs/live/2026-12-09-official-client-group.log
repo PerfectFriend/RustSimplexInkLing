@@ -1,0 +1,70 @@
+Official simplex-chat -> our smp-server: group create, group invitation and bidirectional group messages
+Run: 2026-12-09 local test host
+Gate: official simplex-chat v7.1.5.0 -> our Rust smp-server, TLS 1.3, SMP v23, single relay.
+Scope: basic native group interoperability. This is not multi-relay, public-group, group-link or group-history-restore coverage.
+
+RESULT: PASS
+
+Test group: InteropGroup20261209
+- Alice created the group.
+- Alice invited existing contact Bob.
+- Bob accepted/joined; both clients then reported 2 members.
+- Alice sent one group message; Bob's database contains it.
+- Bob sent one group message; Alice's database contains it.
+
+COMMANDS (cwd /home/thomas/soak/interop)
+
+  SMP_DEBUG=1 SMP_ALLOW_LOCAL_PROXY=1 \
+  /home/thomas/build/cache/cargo-target/release/smp-server \
+    --store itest-store-lkey.smp --store-key-file itest.key \
+    --bind 127.0.0.1:5392 --tls localhost
+
+  ./simplex-chat -d itest7-alice -s <ADDR> -e '/g InteropGroup20261209' -t 15
+  ./simplex-chat -d itest7-alice -s <ADDR> -e '/groups' -t 15
+  ./simplex-chat -d itest7-alice -s <ADDR> -e '/a InteropGroup20261209 @Bob' -t 15
+  ./simplex-chat -d itest7-bob   -s <ADDR> -e '/groups' -t 15
+  ./simplex-chat -d itest7-bob   -s <ADDR> -e '/j #InteropGroup20261209' -t 15
+  ./simplex-chat -d itest7-alice -s <ADDR> -e '#InteropGroup20261209 group interop 2026-12-09 from Alice' -t 15
+  ./simplex-chat -d itest7-bob   -s <ADDR> -e '#InteropGroup20261209 group interop 2026-12-09 from Bob' -t 15
+
+where <ADDR> is smp://Eioz4fMFf34yQM0Axlwb8RDDvVCTMvWxNYxaH7eQcM8@127.0.0.1:5392 (exact stored relay address; do not substitute localhost).
+
+Observed CLI output (trimmed)
+
+  group #InteropGroup20261209 is created
+  to add members use /a InteropGroup20261209 <name> or /create link #InteropGroup20261209
+  #InteropGroup20261209 (1 member)
+  invitation to join the group #InteropGroup20261209 sent to Bob
+  #InteropGroup20261209 (2 members)
+  Alice: owner, host, connected
+  Bob: member, you, connected
+  01:28 #InteropGroup20261209 group interop 2026-12-09 from Alice
+  01:33 #InteropGroup20261209 group interop 2026-12-09 from Bob
+
+Bob ran `/groups` immediately after the invitation and saw no group until the join flow completed; after it did, both clients reported the group and 2 members. This is expected asynchronous client behavior, not a server delivery failure.
+
+SQL evidence
+
+itest7-alice_chat.db:
+  Alice -> Bob group message:
+    message_id=12 msg_sent=1 group_id=1 shared_msg_id=xl+MBzJuVnY2y54l
+    msg='group interop 2026-12-09 from Alice' created_at=2026-12-09 00:28:45.271995913
+  Bob -> Alice group message:
+    message_id=13 msg_sent=0 group_id=1 group_member_id=2
+    msg='group interop 2026-12-09 from Bob' created_at=2026-12-09 00:33:42.99443928
+
+itest7-bob_chat.db:
+  Alice -> Bob group message:
+    message_id=14 msg_sent=0 group_id=1 author_group_member_id=1
+    msg='group interop 2026-12-09 from Alice' created_at=2026-12-09 00:29:02.447911475
+  Bob -> Alice group message:
+    message_id=15 msg_sent=1 group_id=1
+    msg='group interop 2026-12-09 from Bob' created_at=2026-12-09 00:33:25.810836378
+
+Artifacts (outside repo): /home/thomas/soak/interop/group-*.log and server-group-interop.log. The test server was stopped after evidence collection.
+
+Not claimed:
+- server restart persistence for group messages (not re-tested here; direct 1:1 restart persistence is covered in 2026-12-09-official-client-restart.log);
+- public groups, group links, role moderation, history restore, relay groups, >2 members or group delivery under churn;
+- official-client PRXY/PFWD (still fails on the non-spec PKEY encoding described in docs/plans/2026-12-05-v1.0-readiness-master.md);
+- agent-command matrix or NeXX <-> our server.
